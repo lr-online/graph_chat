@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
-from app.api.v1 import auth, graph, ai, ws, attention
+from app.api.v1 import auth, graph, ai, ws, attention, admin
 from app.core.config import settings
 
 # 创建FastAPI应用实例
@@ -35,6 +35,7 @@ app.include_router(graph.router, prefix="/api/v1/graph", tags=["graph"])
 app.include_router(ai.router, prefix="/api/v1/ai", tags=["ai"])
 app.include_router(ws.router, prefix="/api/v1/ws", tags=["websocket"])
 app.include_router(attention.router, prefix="/api/v1/attention", tags=["attention"])
+app.include_router(admin.router, prefix="/api/v1/admin", tags=["admin"])
 
 @app.get("/")
 async def root():

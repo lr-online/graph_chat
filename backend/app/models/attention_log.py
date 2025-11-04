@@ -21,5 +21,8 @@ class AttentionLog(Base):
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
 
     # 关联关系
-    user = relationship("User")
-    node = relationship("Node")
+    user = relationship("User", back_populates="attention_logs")
+    node = relationship("Node", back_populates="attention_logs")
+    
+    def __repr__(self) -> str:
+        return f"<AttentionLog(user_id={self.user_id}, node_id={self.node_id}, action_type={self.action_type})>"

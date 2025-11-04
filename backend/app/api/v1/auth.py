@@ -128,6 +128,7 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = 
         "user": {
             "id": user.id,
             "username": user.username,
+            "role": user.role,
             "created_at": user.created_at
         }
     }

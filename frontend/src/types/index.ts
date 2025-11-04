@@ -2,6 +2,7 @@
 export interface User {
   id: number
   username: string
+  role?: string  // 用户角色：'user' 或 'admin'
   created_at: string
 }
 
@@ -117,6 +118,7 @@ export interface D3Node extends Node {
   y?: number
   fx?: number | null
   fy?: number | null
+  attentionWeight?: number  // 注意力权重
 }
 
 export interface D3Link extends Edge {
@@ -134,4 +136,27 @@ export interface ZoomTransform {
   x: number
   y: number
   k: number
+}
+
+// 注意力权重类型
+export interface AttentionWeight {
+  node_id: number
+  weight: number
+  last_updated?: string
+}
+
+// 注意力日志类型
+export interface AttentionLogCreate {
+  node_id: number
+  action_type: 'click' | 'hover' | 'focus' | 'expand' | 'collapse' | 'edit' | 'drag' | 'lock' | 'search_result'
+  action_data?: Record<string, any>
+}
+
+// 注意力热力图配置
+export interface AttentionHeatmapConfig {
+  enabled: boolean
+  minWeight: number
+  maxWeight: number
+  colorScale: 'viridis' | 'plasma' | 'inferno' | 'magma'
+  showLabels: boolean
 }

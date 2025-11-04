@@ -34,7 +34,7 @@ export default function GraphVisualization({
     currentY: 0,
   })
 
-  // 检查数据是否真正发生变化（基于节点和边的 ID）
+  // 检查数据是否真正发生变化
   const dataHash = JSON.stringify({
     nodes: nodes.map(n => n.id).sort(),
     links: links.map(l => `${l.from_node_id}-${l.to_node_id}`).sort()
@@ -50,12 +50,10 @@ export default function GraphVisualization({
   useEffect(() => {
     if (!svgRef.current) return
     
-    // 只在数据真正变化时更新图形
     if (!shouldUpdateGraph) {
-      // 即使不更新图形，也要更新临时连线
+      // 只更新临时连线
       const svg = d3.select(svgRef.current)
-      const container = svg.select('.container')
-      const tempLink = container.select('.temp-link')
+      const tempLink = svg.select('.temp-link')
       
       if (linkingState.sourceNode) {
         tempLink
@@ -71,20 +69,20 @@ export default function GraphVisualization({
     }
 
     const svg = d3.select(svgRef.current)
-    const container = svg.selectAll('.container').data([null]).join('g').attr('class', 'container')
+    
+    // 清理整个SVG并重新创建
+    svg.selectAll('*').remove()
+    
+    const container = svg.append('g').attr('class', 'container')
 
-    // 设置缩放行为（只设置一次）
-    if (svg.selectAll('.initialized').empty()) {
-      const zoom = d3
-        .zoom<SVGSVGElement, unknown>()
-        .scaleExtent([0.1, 4])
-        .on('zoom', (event) => {
-          container.attr('transform', event.transform)
-        })
-
-      svg.call(zoom as any)
-      svg.classed('initialized', true)
-    }
+    // 初始化缩放
+    const zoom = d3
+      .zoom<SVGSVGElement, unknown>()
+      .scaleExtent([0.1, 4])
+      .on('zoom', (event) => {
+        container.attr('transform', event.transform)
+      })
+    svg.call(zoom as any)
 
     const getNodeDimensions = (content: string) => {
       const maxCharsPerLine = 15
@@ -106,7 +104,7 @@ export default function GraphVisualization({
       return Math.sqrt(dims.width * dims.width + dims.height * dims.height) / 2 + 20
     }
 
-    // 创建或复用力导向仿真
+    // 创建力导向仿真
     let simulation = simulationRef.current
     
     if (!simulation) {
@@ -121,23 +119,17 @@ export default function GraphVisualization({
       simulationRef.current = simulation
     }
 
-    // 保存当前数据状态
+    // 更新数据
     prevDataRef.current = { nodes, links }
+    simulation.nodes(nodes)
+    ;(simulation.force('link') as any).links(links)
+    simulation.alpha(0.3).restart()
 
-    // 避免不必要的仿真重启 - 只在真正需要时重启
-    const currentNodeCount = (simulation.nodes() || []).length
-    const currentLinkCount = ((simulation.force('link') as any)?.links() || []).length
+    // 创建连线组
+    const linksGroup = container.append('g').attr('class', 'links')
     
-    if (currentNodeCount !== nodes.length || currentLinkCount !== links.length) {
-      simulation.nodes(nodes)
-      ;(simulation.force('link') as any).links(links)
-      simulation.alpha(0.3).restart()
-    }
-    // 如果只是节点被选中，不重启仿真
-
-    // 更新连线
-    const link = container
-      .selectAll('.links line')
+    const link = linksGroup
+      .selectAll('line')
       .data(links)
       .join('line')
       .attr('class', 'link-line')
@@ -145,137 +137,118 @@ export default function GraphVisualization({
       .attr('stroke-opacity', 0.6)
       .attr('stroke-width', 2)
 
-    // 更新节点组
-    const nodeGroup = container
+    // 创建节点组
+    const nodesGroup = container.append('g').attr('class', 'nodes')
+    
+    const nodeGroup = nodesGroup
       .selectAll('.node-group')
       .data(nodes, (d: any) => d.id)
-      .join(
-        enter => {
-          const g = enter.append('g')
-            .attr('class', 'node-group')
-            .call(
-              d3
-                .drag<SVGGElement, D3Node>()
-                .on('start', (event, d) => {
-                  if (!event.active) simulation.alphaTarget(0.3).restart()
-                  d.fx = d.x
-                  d.fy = d.y
-                })
-                .on('drag', (event, d) => {
-                  d.fx = event.x
-                  d.fy = event.y
-                })
-                .on('end', (event, d) => {
-                  if (!event.active) simulation.alphaTarget(0)
-                  d.fx = null
-                  d.fy = null
-                  onNodeDragEnd?.(d)
-                })
-            )
-
-          // 添加矩形背景
-          g.append('rect')
-          
-          // 添加文本内容（只在 enter 时添加）
-          g.each(function(d) {
-            const group = d3.select(this)
-            const lines: string[] = []
-            for (let i = 0; i < d.content.length; i += 15) {
-              lines.push(d.content.substring(i, i + 15))
-            }
-            const displayLines = lines.slice(0, 4)
-            if (lines.length > 4) {
-              displayLines[3] = displayLines[3].substring(0, 12) + '...'
-            }
-            
-            const lineHeight = 20
-            const startY = -(displayLines.length - 1) * lineHeight / 2
-            
-            displayLines.forEach((line, i) => {
-              group.append('text')
-                .text(line)
-                .attr('text-anchor', 'middle')
-                .attr('y', startY + i * lineHeight)
-                .attr('fill', '#fff')
-                .attr('font-size', '13px')
-                .attr('pointer-events', 'none')
-                .style('user-select', 'none')
-            })
+      .join('g')
+      .attr('class', 'node-group')
+      .call(
+        d3
+          .drag<SVGGElement, D3Node>()
+          .on('start', (event, d) => {
+            if (!event.active) simulation.alphaTarget(0.3).restart()
+            d.fx = d.x
+            d.fy = d.y
           })
-
-          // 添加类型标签
-          g.append('text')
-            .attr('class', 'type-label')
-            .attr('pointer-events', 'none')
-            .style('user-select', 'none')
-
-          // 添加连线手柄
-          g.append('circle')
-            .attr('class', 'link-handle')
-            .style('cursor', 'crosshair')
-
-          return g
-        },
-        update => update,
-        exit => exit.remove()
+          .on('drag', (event, d) => {
+            d.fx = event.x
+            d.fy = event.y
+          })
+          .on('end', (event, d) => {
+            if (!event.active) simulation.alphaTarget(0)
+            d.fx = null
+            d.fy = null
+            onNodeDragEnd?.(d)
+          })
       )
 
-    // 更新矩形背景
-    nodeGroup.select('rect')
-      .attr('width', (d) => getNodeDimensions(d.content).width)
-      .attr('height', (d) => getNodeDimensions(d.content).height)
-      .attr('x', (d) => -getNodeDimensions(d.content).width / 2)
-      .attr('y', (d) => -getNodeDimensions(d.content).height / 2)
-      .attr('rx', 12)
-      .attr('ry', 12)
-      .attr('fill', (d) => {
-        switch (d.type) {
-          case 'user_message': return '#3b82f6'
-          case 'ai_response': return '#10b981'
-          case 'condensed_message': return '#8b5cf6'
-          case 'reference_message': return '#f59e0b'
-          case 'topic_node': return '#ec4899'
-          case 'summary_node': return '#06b6d4'
-          default: return '#6b7280'
-        }
+    // 添加节点内容
+    nodeGroup.each(function(d) {
+      const group = d3.select(this)
+      
+      // 矩形背景
+      const dims = getNodeDimensions(d.content)
+      group.append('rect')
+        .attr('width', dims.width)
+        .attr('height', dims.height)
+        .attr('x', -dims.width / 2)
+        .attr('y', -dims.height / 2)
+        .attr('rx', 12)
+        .attr('ry', 12)
+        .attr('fill', d.type === 'user_message' ? '#3b82f6' : 
+                     d.type === 'ai_response' ? '#10b981' : '#6b7280')
+        .attr('stroke', '#fff')
+        .attr('stroke-width', 2)
+        .style('cursor', 'pointer')
+        .on('click', (event) => {
+          event.stopPropagation()
+          onNodeClick?.(d)
+        })
+      
+      // 文本内容
+      const lines: string[] = []
+      for (let i = 0; i < d.content.length; i += 15) {
+        lines.push(d.content.substring(i, i + 15))
+      }
+      const displayLines = lines.slice(0, 4)
+      if (lines.length > 4) {
+        displayLines[3] = displayLines[3].substring(0, 12) + '...'
+      }
+      
+      const lineHeight = 20
+      const startY = -(displayLines.length - 1) * lineHeight / 2
+      
+      displayLines.forEach((line, i) => {
+        group.append('text')
+          .text(line)
+          .attr('text-anchor', 'middle')
+          .attr('y', startY + i * lineHeight)
+          .attr('fill', '#fff')
+          .attr('font-size', '13px')
+          .attr('pointer-events', 'none')
+          .style('user-select', 'none')
       })
-      .attr('stroke', '#fff')
-      .attr('stroke-width', 2)
 
-    // 更新类型标签
-    nodeGroup.select('.type-label')
-      .text((d) => {
-        switch (d.type) {
-          case 'user_message': return '用户'
-          case 'ai_response': return 'AI'
-          case 'condensed_message': return '浓缩'
-          case 'reference_message': return '引用'
-          case 'topic_node': return '主题'
-          case 'summary_node': return '总结'
-          default: return ''
-        }
-      })
-      .attr('text-anchor', 'start')
-      .attr('x', (d) => -getNodeDimensions(d.content).width / 2 + 8)
-      .attr('y', (d) => -getNodeDimensions(d.content).height / 2 + 14)
-      .attr('font-size', '10px')
-      .attr('fill', 'rgba(255, 255, 255, 0.8)')
-      .attr('font-weight', 'bold')
+      // 类型标签
+      group.append('text')
+        .text(d.type === 'user_message' ? '用户' : 
+              d.type === 'ai_response' ? 'AI' : '')
+        .attr('text-anchor', 'start')
+        .attr('x', -dims.width / 2 + 8)
+        .attr('y', -dims.height / 2 + 14)
+        .attr('font-size', '10px')
+        .attr('fill', 'rgba(255, 255, 255, 0.8)')
+        .attr('font-weight', 'bold')
+        .attr('pointer-events', 'none')
+        .style('user-select', 'none')
 
-    // 更新连线手柄
-    nodeGroup.select('.link-handle')
-      .attr('r', 6)
-      .attr('cx', (d) => getNodeDimensions(d.content).width / 2 + 10)
-      .attr('cy', 0)
-      .attr('fill', '#fff')
-      .attr('stroke', '#3b82f6')
-      .attr('stroke-width', 2)
+      // 连线手柄
+      group.append('circle')
+        .attr('class', 'link-handle')
+        .attr('r', 6)
+        .attr('cx', dims.width / 2 + 10)
+        .attr('cy', 0)
+        .attr('fill', '#fff')
+        .attr('stroke', '#3b82f6')
+        .attr('stroke-width', 2)
+        .style('cursor', 'crosshair')
+        .on('mousedown', (event) => {
+          event.stopPropagation()
+          const [x, y] = d3.pointer(event, svg.node())
+          setLinkingState({
+            sourceNode: d,
+            currentX: x,
+            currentY: y,
+          })
+        })
+    })
 
     // 临时连线
-    const tempLink = container
-      .selectAll('.temp-link')
-      .data([null])
-      .join('line')
+    container
+      .append('line')
       .attr('class', 'temp-link')
       .attr('stroke', '#3b82f6')
       .attr('stroke-width', 2)
@@ -294,7 +267,7 @@ export default function GraphVisualization({
       nodeGroup.attr('transform', (d) => `translate(${d.x},${d.y})`)
     })
 
-    // 事件处理
+    // 鼠标事件
     const handleMouseMove = (event: any) => {
       if (linkingState.sourceNode) {
         const [x, y] = d3.pointer(event, svg.node())
@@ -329,34 +302,11 @@ export default function GraphVisualization({
       }
     }
 
-    // 清除旧的事件监听器
-    svg.on('mousemove', null)
-    svg.on('mouseup', null)
-    
-    // 添加新的事件监听器
     svg.on('mousemove', handleMouseMove)
     svg.on('mouseup', handleMouseUp)
 
-    // 节点点击和连线手柄事件
-    nodeGroup.select('rect')
-      .style('cursor', 'pointer')
-      .on('click', (event, d) => {
-        event.stopPropagation()
-        onNodeClick?.(d)
-      })
-
-    nodeGroup.select('.link-handle')
-      .on('mousedown', (event, d) => {
-        event.stopPropagation()
-        const [x, y] = d3.pointer(event, svg.node())
-        setLinkingState({
-          sourceNode: d,
-          currentX: x,
-          currentY: y,
-        })
-      })
-
     // 更新临时连线
+    const tempLink = container.select('.temp-link')
     if (linkingState.sourceNode) {
       tempLink
         .attr('opacity', 1)
@@ -369,7 +319,6 @@ export default function GraphVisualization({
     }
 
     return () => {
-      // 不停止仿真，只清除事件监听器
       svg.on('mousemove', null)
       svg.on('mouseup', null)
     }

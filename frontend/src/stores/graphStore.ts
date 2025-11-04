@@ -138,28 +138,39 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         const currentNodes = get().nodes
         const currentEdges = get().edges
         
-        // 添加新节点
-        const newNodes = [
-          ...currentNodes,
-          user_node,
-          ai_node
-        ]
+        // 分别处理用户节点和AI节点（分阶段响应）
+        const newNodes = [...currentNodes]
         
-        // 添加新边（可能有多条边）
-        const newEdges = [
-          ...currentEdges,
-          ...newEdgesData.map((edge: any) => ({
-            id: edge.id,
-            user_id: user_node.user_id,
-            from_node_id: edge.from_node_id,
-            to_node_id: edge.to_node_id,
-            relation_type: edge.relation_type,
-            edge_metadata: null,
-            created_at: new Date().toISOString()
-          }))
-        ]
+        // 安全获取用户ID
+        const userId = (user_node?.user_id ?? ai_node?.user_id) || (newEdgesData?.[0] ? currentEdges.find(e => e.from_node_id === newEdgesData[0].from_node_id || e.to_node_id === newEdgesData[0].to_node_id)?.user_id : get().nodes[0]?.user_id)
         
-        set({ nodes: newNodes, edges: newEdges })
+        if (user_node) {
+          newNodes.push(user_node)
+        }
+        
+        if (ai_node) {
+          newNodes.push(ai_node)
+        }
+        
+        // 添加新边（可能有多条边或为空）
+        if (newEdgesData && Array.isArray(newEdgesData) && newEdgesData.length > 0) {
+          const newEdges = [
+            ...currentEdges,
+            ...newEdgesData.map((edge: any) => ({
+              id: edge.id,
+              user_id: userId,
+              from_node_id: edge.from_node_id,
+              to_node_id: edge.to_node_id,
+              relation_type: edge.relation_type,
+              edge_metadata: null,
+              created_at: new Date().toISOString()
+            }))
+          ]
+          
+          set({ nodes: newNodes, edges: newEdges })
+        } else {
+          set({ nodes: newNodes })
+        }
         break
       }
       

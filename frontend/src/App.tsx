@@ -3,11 +3,12 @@ import { useState } from 'react'
 import { useAuthStore } from './stores/authStore'
 import Login from './pages/Login'
 import GraphCanvas from './pages/GraphCanvas'
+import AdminDashboard from './pages/AdminDashboard'
 import Navbar from './components/Navbar'
 import { WebSocketProvider } from './contexts/WebSocketContext'
 
 function App() {
-  const { isAuthenticated } = useAuthStore()
+  const { isAuthenticated, user } = useAuthStore()
   const [showClearConfirm, setShowClearConfirm] = useState(false)
 
   return (
@@ -35,6 +36,16 @@ function App() {
                   />
                 ) : (
                   <Navigate to="/login" />
+                )
+              }
+            />
+            <Route
+              path="/admin"
+              element={
+                isAuthenticated && user?.role === 'admin' ? (
+                  <AdminDashboard />
+                ) : (
+                  <Navigate to="/" />
                 )
               }
             />

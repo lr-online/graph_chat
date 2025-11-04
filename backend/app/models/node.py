@@ -33,3 +33,16 @@ class Node(Base):
         foreign_keys="[Edge.to_node_id]",
         back_populates="to_node"
     )
+    attention_logs = relationship("AttentionLog", back_populates="node", cascade="all, delete-orphan")
+    attention_weights = relationship("AttentionWeight", back_populates="node", cascade="all, delete-orphan")
+    
+    def get_attention_weight(self, user_id: int) -> float:
+        """获取指定用户对当前节点的注意力权重"""
+        if not hasattr(self, '_attention_weights'):
+            return 0.0
+        
+        weight_obj = next((w for w in self._attention_weights if w.user_id == user_id), None)
+        return weight_obj.weight if weight_obj else 0.0
+    
+    def __repr__(self) -> str:
+        return f"<Node(id={self.id}, type={self.type}, content={self.content[:50]}...)>"

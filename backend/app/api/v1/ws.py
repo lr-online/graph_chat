@@ -11,6 +11,7 @@ from app.database import SessionLocal
 from app.models.node import Node
 from app.models.edge import Edge
 from app.services.llm_service import llm_service
+import asyncio
 import json
 
 router = APIRouter()
@@ -104,7 +105,7 @@ async def websocket_graph_endpoint(websocket: WebSocket):
 
 
 async def handle_send_message(websocket: WebSocket, user_id: int, message: dict):
-    """处理WebSocket发送消息请求"""
+    """处理WebSocket发送消息请求 - 分阶段响应用户消息"""
     db = SessionLocal()
     try:
         content = message.get('content')
@@ -117,7 +118,7 @@ async def handle_send_message(websocket: WebSocket, user_id: int, message: dict)
             })
             return
         
-        # 1. 创建用户消息节点
+        # 阶段1: 立即创建并推送用户消息节点
         user_node = Node(
             user_id=user_id,
             type="user_message",
@@ -128,7 +129,7 @@ async def handle_send_message(websocket: WebSocket, user_id: int, message: dict)
         db.commit()
         db.refresh(user_node)
         
-        # 2. 自动寻找父节点
+        # 阶段1.1: 自动寻找父节点
         if not parent_node_id:
             parent = db.query(Node).filter(
                 Node.user_id == user_id,
@@ -144,39 +145,7 @@ async def handle_send_message(websocket: WebSocket, user_id: int, message: dict)
             if parent:
                 parent_node_id = parent.id
         
-        # 3. 获取上下文节点
-        context_nodes = db.query(Node).filter(
-            Node.user_id == user_id
-        ).order_by(Node.created_at.desc()).limit(10).all()
-        
-        # 4. 调用LLM生成回复
-        ai_response_content = await llm_service.generate_response(
-            user_message=content,
-            context_nodes=context_nodes
-        )
-        
-        # 5. 创建AI响应节点
-        ai_node = Node(
-            user_id=user_id,
-            type="ai_response",
-            content=ai_response_content,
-            node_metadata=None
-        )
-        db.add(ai_node)
-        db.commit()
-        db.refresh(ai_node)
-        
-        # 6. 创建边：用户消息 -> AI回复
-        edge = Edge(
-            user_id=user_id,
-            from_node_id=user_node.id,
-            to_node_id=ai_node.id,
-            relation_type="因果",
-            edge_metadata=None
-        )
-        db.add(edge)
-        
-        # 7. 如果有父节点，创建：父节点 -> 用户消息
+        # 阶段1.2: 如果有父节点，创建边连接
         parent_edge = None
         if parent_node_id:
             parent_edge = Edge(
@@ -187,10 +156,10 @@ async def handle_send_message(websocket: WebSocket, user_id: int, message: dict)
                 edge_metadata=None
             )
             db.add(parent_edge)
+            db.commit()
+            db.refresh(parent_edge)
         
-        db.commit()
-        
-        # 8. 推送图谱更新给用户
+        # 立即推送用户消息（给用户即时反馈）
         await manager.broadcast_graph_update(
             user_id=user_id,
             update_type="nodes_added",
@@ -204,29 +173,13 @@ async def handle_send_message(websocket: WebSocket, user_id: int, message: dict)
                     "created_at": user_node.created_at.isoformat(),
                     "updated_at": user_node.updated_at.isoformat()
                 },
-                "ai_node": {
-                    "id": ai_node.id,
-                    "user_id": ai_node.user_id,
-                    "type": ai_node.type,
-                    "content": ai_node.content,
-                    "metadata": {},
-                    "created_at": ai_node.created_at.isoformat(),
-                    "updated_at": ai_node.updated_at.isoformat()
-                },
-                "edges": [
-                    {
-                        "id": edge.id,
-                        "from_node_id": edge.from_node_id,
-                        "to_node_id": edge.to_node_id,
-                        "relation_type": edge.relation_type
-                    }
-                ] + ([{
-                    "id": parent_edge.id,
-                    "from_node_id": parent_edge.from_node_id,
-                    "to_node_id": parent_edge.to_node_id,
-                    "relation_type": parent_edge.relation_type
-                }] if parent_edge else [])
+                "edges": [edge_to_dict(parent_edge)] if parent_edge else []
             }
+        )
+        
+        # 阶段2: 异步处理AI回复（不阻塞用户界面）
+        asyncio.create_task(
+            generate_ai_response_async(user_id, user_node.id, parent_node_id, content)
         )
         
     except Exception as e:
@@ -237,3 +190,82 @@ async def handle_send_message(websocket: WebSocket, user_id: int, message: dict)
         })
     finally:
         db.close()
+
+
+async def generate_ai_response_async(user_id: int, user_node_id: int, parent_node_id: int, user_content: str):
+    """异步生成AI回复"""
+    db = SessionLocal()
+    try:
+        # 获取上下文节点
+        context_nodes = db.query(Node).filter(
+            Node.user_id == user_id
+        ).order_by(Node.created_at.desc()).limit(10).all()
+        
+        # 调用LLM生成回复
+        ai_response_content = await llm_service.generate_response(
+            user_message=user_content,
+            context_nodes=context_nodes
+        )
+        
+        # 创建AI响应节点
+        ai_node = Node(
+            user_id=user_id,
+            type="ai_response",
+            content=ai_response_content,
+            node_metadata=None
+        )
+        db.add(ai_node)
+        db.commit()
+        db.refresh(ai_node)
+        
+        # 创建边：用户消息 -> AI回复
+        edge = Edge(
+            user_id=user_id,
+            from_node_id=user_node_id,
+            to_node_id=ai_node.id,
+            relation_type="因果",
+            edge_metadata=None
+        )
+        db.add(edge)
+        db.commit()
+        db.refresh(edge)
+        
+        # 推送AI回复节点
+        await manager.broadcast_graph_update(
+            user_id=user_id,
+            update_type="nodes_added",
+            data={
+                "ai_node": {
+                    "id": ai_node.id,
+                    "user_id": ai_node.user_id,
+                    "type": ai_node.type,
+                    "content": ai_node.content,
+                    "metadata": {},
+                    "created_at": ai_node.created_at.isoformat(),
+                    "updated_at": ai_node.updated_at.isoformat()
+                },
+                "edges": [edge_to_dict(edge)]
+            }
+        )
+        
+    except Exception as e:
+        print(f"Error in generate_ai_response_async: {e}")
+        # 可以考虑向用户发送错误通知
+        await manager.send_personal_message({
+            "type": "error",
+            "message": "AI响应生成失败，请重试"
+        }, user_id)
+    finally:
+        db.close()
+
+
+def edge_to_dict(edge):
+    """将Edge对象转换为字典"""
+    if not edge:
+        return None
+    return {
+        "id": edge.id,
+        "from_node_id": edge.from_node_id,
+        "to_node_id": edge.to_node_id,
+        "relation_type": edge.relation_type
+    }

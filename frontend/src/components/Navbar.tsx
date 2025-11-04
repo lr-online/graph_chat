@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useAuthStore } from '../stores/authStore'
-import { LogOut, User, Trash2, ChevronDown } from 'lucide-react'
+import { LogOut, User, Trash2, ChevronDown, Shield } from 'lucide-react'
 
 interface NavbarProps {
   onClearGraph?: () => void
@@ -9,12 +10,28 @@ interface NavbarProps {
 
 export default function Navbar({ onClearGraph, graphEmpty = false }: NavbarProps) {
   const { user, logout } = useAuthStore()
+  const navigate = useNavigate()
   const [showMenu, setShowMenu] = useState(false)
 
   return (
     <nav className="bg-white border-b border-gray-200 flex-shrink-0">
       <div className="px-6 py-3 flex justify-between items-center">
-        <h1 className="text-xl font-bold text-gray-900">GraphChat</h1>
+        <div className="flex items-center space-x-4">
+          <h1 className="text-xl font-bold text-gray-900">GraphChat</h1>
+          {/* 管理后台入口（仅管理员可见） */}
+          {user?.role === 'admin' && (
+            <button
+              onClick={() => {
+                navigate('/admin')
+                setShowMenu(false)
+              }}
+              className="flex items-center space-x-1 text-sm text-blue-600 hover:text-blue-800 px-2 py-1 rounded hover:bg-blue-50"
+            >
+              <Shield size={14} />
+              <span>管理后台</span>
+            </button>
+          )}
+        </div>
 
         <div className="relative">
           <button
@@ -36,6 +53,22 @@ export default function Navbar({ onClearGraph, graphEmpty = false }: NavbarProps
               
               {/* 下拉菜单 */}
               <div className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 py-1 z-20">
+                {user?.role === 'admin' && (
+                  <>
+                    <button
+                      onClick={() => {
+                        navigate('/admin')
+                        setShowMenu(false)
+                      }}
+                      className="w-full px-4 py-2 text-left text-sm text-blue-600 hover:bg-blue-50 flex items-center space-x-2"
+                    >
+                      <Shield size={14} />
+                      <span>管理后台</span>
+                    </button>
+                    <div className="border-t border-gray-100 my-1"></div>
+                  </>
+                )}
+                
                 <button
                   onClick={() => {
                     if (onClearGraph) {
