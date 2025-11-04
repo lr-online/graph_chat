@@ -43,12 +43,30 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
     return nodes.filter(node => visibleNodeIds.has(node.id))
   }
 
+  // 保持节点坐标稳定的辅助函数
+  const getStableNodePosition = (nodeId: number): { x: number; y: number } => {
+    // 使用节点ID作为种子，确保每个节点有固定的位置
+    const seed = nodeId * 12345
+    const x = ((seed % 800) / 800) * 800 + 200
+    const y = (((seed / 800) % 600) / 600) * 600 + 100
+    return { x, y }
+  }
+
   const visibleNodes = getVisibleNodes()
-  const displayNodes: D3Node[] = visibleNodes.map(node => ({
-    ...node,
-    x: Math.random() * 800 + 200,
-    y: Math.random() * 600 + 100,
-  }))
+  const displayNodes: D3Node[] = visibleNodes.map(node => {
+    const position = getStableNodePosition(node.id)
+    return {
+      ...node,
+      x: position.x,
+      y: position.y,
+    }
+  })
+
+  // 创建节点ID到节点对象的映射
+  const nodeMap = new Map<number, D3Node>()
+  displayNodes.forEach(node => {
+    nodeMap.set(node.id, node)
+  })
 
   const displayEdges: D3Link[] = edges
     .filter(edge => {
@@ -58,8 +76,8 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
     })
     .map(edge => ({
       ...edge,
-      source: edge.from_node_id.toString(),
-      target: edge.to_node_id.toString(),
+      source: nodeMap.get(edge.from_node_id) || edge.from_node_id,
+      target: nodeMap.get(edge.to_node_id) || edge.to_node_id,
     }))
 
   // 检查是否为空图谱
