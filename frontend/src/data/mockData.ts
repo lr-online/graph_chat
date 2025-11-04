@@ -5,7 +5,7 @@ export const mockNodes: D3Node[] = [
   {
     id: 1,
     user_id: 1,
-    type: 'input',
+    type: 'user_message',
     content: '什么是人工智能？',
     position_x: 0,
     position_y: 0,
@@ -31,7 +31,7 @@ export const mockNodes: D3Node[] = [
   {
     id: 3,
     user_id: 1,
-    type: 'output',
+    type: 'ai_response',
     content: 'AI 包括机器学习、深度学习、自然语言处理等分支',
     position_x: 0,
     position_y: 0,
@@ -44,7 +44,7 @@ export const mockNodes: D3Node[] = [
   {
     id: 4,
     user_id: 1,
-    type: 'input',
+    type: 'user_message',
     content: '机器学习如何工作？',
     position_x: 0,
     position_y: 0,
@@ -70,7 +70,7 @@ export const mockNodes: D3Node[] = [
   {
     id: 6,
     user_id: 1,
-    type: 'output',
+    type: 'ai_response',
     content: '常用算法：监督学习、无监督学习、强化学习',
     position_x: 0,
     position_y: 0,
@@ -90,8 +90,8 @@ export const mockLinks: D3Link[] = [
     to_node_id: 2,
     relation_type: '因果',
     created_at: '2025-11-03T00:00:00Z',
-    source: '1',
-    target: '2',
+    source: 1,
+    target: 2,
   },
   {
     id: 2,
@@ -100,8 +100,8 @@ export const mockLinks: D3Link[] = [
     to_node_id: 3,
     relation_type: '引用',
     created_at: '2025-11-03T00:00:00Z',
-    source: '2',
-    target: '3',
+    source: 2,
+    target: 3,
   },
   {
     id: 3,
@@ -110,8 +110,8 @@ export const mockLinks: D3Link[] = [
     to_node_id: 5,
     relation_type: '因果',
     created_at: '2025-11-03T00:00:00Z',
-    source: '4',
-    target: '5',
+    source: 4,
+    target: 5,
   },
   {
     id: 4,
@@ -120,8 +120,8 @@ export const mockLinks: D3Link[] = [
     to_node_id: 6,
     relation_type: '引用',
     created_at: '2025-11-03T00:00:00Z',
-    source: '5',
-    target: '6',
+    source: 5,
+    target: 6,
   },
   {
     id: 5,
@@ -130,7 +130,7 @@ export const mockLinks: D3Link[] = [
     to_node_id: 5,
     relation_type: '主题相关',
     created_at: '2025-11-03T00:00:00Z',
-    source: '3',
-    target: '5',
+    source: 3,
+    target: 5,
   },
 ]

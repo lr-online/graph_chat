@@ -1,7 +1,7 @@
 // 小地图组件
 // 提供图谱的缩略图视图和快速导航功能
 
-import React, { useState, useEffect, useRef } from 'react'
+import { useState, useRef } from 'react'
 import { 
   ZoomIn, 
   ZoomOut, 
@@ -9,7 +9,6 @@ import {
   Maximize2, 
   Minimize2, 
   Eye,
-  Navigation,
   Layers,
   Grid3X3,
   Activity
@@ -23,7 +22,7 @@ interface MinimapProps {
   height?: number
   currentTransform: ZoomTransform
   onTransformChange: (transform: ZoomTransform) => void
-  onNodeFocus?: (nodeId: number) => void
+  onNodeFocus?: (nodeId: string) => void
   className?: string
 }
 
@@ -125,7 +124,7 @@ export const Minimap: React.FC<MinimapProps> = ({
     })
 
     if (closestNode && minDistance < 50) {
-      onNodeFocus(closestNode.id)
+      onNodeFocus?.((closestNode as D3Node).id)
     }
   }
 
@@ -223,7 +222,7 @@ export const Minimap: React.FC<MinimapProps> = ({
           break
         case 'heatmap':
           // 根据注意力权重着色
-          const weight = node.attentionWeight || 0
+          const weight = node.attention_weight || 0
           const intensity = Math.min(weight / 3, 1) // 归一化权重
           nodeColor = `rgba(239, 68, 68, ${intensity})` // 红色热力图
           nodeOpacity = intensity

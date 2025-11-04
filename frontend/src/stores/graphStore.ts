@@ -1,31 +1,31 @@
 import { create } from 'zustand'
-import { Node, Edge, GraphData, WSMessage } from '../types'
+import { Node, Edge, WSMessage } from '../types'
 import { graphAPI } from '../services/api'
-import { D3Node, D3Link, D3Graph, ZoomTransform } from '../types'
+import { D3Graph, ZoomTransform } from '../types'
 
 interface GraphState {
   nodes: Node[]
   edges: Edge[]
   selectedNode: Node | null
-  collapsedNodes: Set<number>  // 折叠的节点ID集合
+  collapsedNodes: Set<string>  // 折叠的节点ID集合
   zoom: ZoomTransform
   isLoading: boolean
   d3Graph: D3Graph
 
   // 节点操作
   createNode: (node: Partial<Node>) => Promise<Node>
-  updateNode: (id: number, updates: Partial<Node>) => Promise<void>
-  deleteNode: (id: number) => Promise<void>
+  updateNode: (id: string, updates: Partial<Node>) => Promise<void>
+  deleteNode: (id: string) => Promise<void>
 
   // 边操作
   createEdge: (edge: Partial<Edge>) => Promise<Edge>
-  deleteEdge: (id: number) => Promise<void>
+  deleteEdge: (id: string) => Promise<void>
 
   // 图谱操作
   loadGraph: () => Promise<void>
   clearGraph: () => Promise<void>
   setSelectedNode: (node: Node | null) => void
-  toggleNodeCollapse: (nodeId: number) => void
+  toggleNodeCollapse: (nodeId: string) => void
   setZoom: (zoom: ZoomTransform) => void
   setD3Graph: (graph: D3Graph) => void
   
@@ -111,7 +111,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     set({ selectedNode: node })
   },
 
-  toggleNodeCollapse: (nodeId: number) => {
+  toggleNodeCollapse: (nodeId: string) => {
     const collapsedNodes = new Set(get().collapsedNodes)
     if (collapsedNodes.has(nodeId)) {
       collapsedNodes.delete(nodeId)
@@ -134,44 +134,14 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     
     switch (message.type) {
       case 'nodes_added': {
-        const { user_node, ai_node, edges: newEdgesData } = message.data
-        const currentNodes = get().nodes
-        const currentEdges = get().edges
-        
-        // 分别处理用户节点和AI节点（分阶段响应）
-        const newNodes = [...currentNodes]
-        
-        // 安全获取用户ID
-        const userId = (user_node?.user_id ?? ai_node?.user_id) || (newEdgesData?.[0] ? currentEdges.find(e => e.from_node_id === newEdgesData[0].from_node_id || e.to_node_id === newEdgesData[0].to_node_id)?.user_id : get().nodes[0]?.user_id)
-        
-        if (user_node) {
-          newNodes.push(user_node)
+        const { nodes: newNodes, edges: newEdges } = message.data;
+        if (newNodes || newEdges) {
+          set(state => ({
+            nodes: newNodes ? [...state.nodes, ...newNodes] : state.nodes,
+            edges: newEdges ? [...state.edges, ...newEdges] : state.edges,
+          }));
         }
-        
-        if (ai_node) {
-          newNodes.push(ai_node)
-        }
-        
-        // 添加新边（可能有多条边或为空）
-        if (newEdgesData && Array.isArray(newEdgesData) && newEdgesData.length > 0) {
-          const newEdges = [
-            ...currentEdges,
-            ...newEdgesData.map((edge: any) => ({
-              id: edge.id,
-              user_id: userId,
-              from_node_id: edge.from_node_id,
-              to_node_id: edge.to_node_id,
-              relation_type: edge.relation_type,
-              edge_metadata: null,
-              created_at: new Date().toISOString()
-            }))
-          ]
-          
-          set({ nodes: newNodes, edges: newEdges })
-        } else {
-          set({ nodes: newNodes })
-        }
-        break
+        break;
       }
       
       case 'node_updated': {

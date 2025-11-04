@@ -18,13 +18,6 @@ export default function MessageInput({ onSend, loading = false, placeholder = 'è
     }
   }
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault()
-      handleSubmit(e)
-    }
-  }
-
   return (
     <div className="bg-white border-t border-gray-200 px-6 py-3">
       <form onSubmit={handleSubmit}>

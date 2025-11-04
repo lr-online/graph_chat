@@ -1,9 +1,7 @@
 // 用户复盘视图组件
 // 提供时间轴、热力图、注意力分析等功能
 
-import React from 'react'
-import { Calendar, TrendingUp, Eye, Activity, Clock, Target, BarChart3 } from "lucide-react"
-import { AttentionHeatmap } from "./AttentionHeatmap"
+import { Calendar, Target } from "lucide-react"
 
 export function UserReview() {
   return (
@@ -30,8 +28,8 @@ export function UserReview() {
           <Target className="w-5 h-5" />
           注意力热力图
         </h3>
-        <div className="bg-gray-50 rounded-lg p-4 h-48">
-          <AttentionHeatmap />
+        <div className="bg-gray-50 rounded-lg p-4 h-48 flex items-center justify-center text-gray-500">
+          热力图功能开发中...
         </div>
       </div>
 

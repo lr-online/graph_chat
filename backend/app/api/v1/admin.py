@@ -3,6 +3,7 @@
 提供用户管理、系统统计、数据分析等功能
 """
 
+import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import func, desc, and_, or_
@@ -161,7 +162,7 @@ async def get_users_list(
 
 @router.get("/users/{user_id}")
 async def get_user_details(
-    user_id: int,
+    user_id: uuid.UUID,
     current_admin: User = Depends(require_admin),
     db: Session = Depends(get_db)
 ):
@@ -231,7 +232,7 @@ async def get_user_details(
 
 @router.get("/users/{user_id}/graph")
 async def get_user_graph(
-    user_id: int,
+    user_id: uuid.UUID,
     current_admin: User = Depends(require_admin),
     db: Session = Depends(get_db)
 ):
@@ -287,7 +288,7 @@ async def get_user_graph(
 
 @router.get("/attention-logs")
 async def get_attention_logs(
-    user_id: Optional[int] = None,
+    user_id: Optional[uuid.UUID] = None,
     action_type: Optional[str] = None,
     days: int = 7,
     page: int = 1,
@@ -391,7 +392,7 @@ async def log_admin_action(
     admin_log = AdminLog(
         admin_id=current_admin.id,
         action=action_data.get("action", ""),
-        target_user_id=action_data.get("target_user_id"),
+        target_user_id=uuid.UUID(action_data.get("target_user_id")) if action_data.get("target_user_id") else None,
         description=action_data.get("description", "")
     )
     

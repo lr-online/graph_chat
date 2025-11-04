@@ -3,6 +3,8 @@
 处理用户行为记录和注意力权重管理
 """
 
+import uuid
+import json
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import List, Optional
@@ -12,9 +14,11 @@ from app.models.node import Node
 from app.models.attention_log import AttentionLog
 from app.models.attention_weight import AttentionWeight
 from app.api.v1.auth import get_current_user
-from app.schemas.attention import AttentionLogCreate, AttentionLogResponse, AttentionWeightUpdate, AttentionWeightsResponse
+from app.schemas.attention import (
+    AttentionLogCreate, AttentionLogResponse, AttentionWeightUpdate, AttentionWeightsResponse,
+    NodeFeedbackRequest, ReasoningChainResponse, SemanticAnalysisResponse, AttentionHeatmapData
+)
 from datetime import datetime, timedelta
-import json
 
 router = APIRouter()
 
@@ -62,14 +66,16 @@ async def log_attention_action(
         user_id=current_user.id,
         node_id=log_data.node_id,
         action_type=log_data.action_type,
-        action_data=json.dumps(log_data.action_data) if log_data.action_data else None
+        action_metadata=log_data.action_metadata,
+        weight_delta=log_data.weight_delta
     )
     
     db.add(attention_log)
     db.flush()  # 获取ID但不提交
     
     # 更新注意力权重
-    weight_delta = ACTION_WEIGHTS.get(log_data.action_type, 0.5)
+    weight_delta = log_data.weight_delta or ACTION_WEIGHTS.get(log_data.action_type, 0.5)
+    
     await update_attention_weight(
         user_id=current_user.id,
         node_id=log_data.node_id,
@@ -80,17 +86,12 @@ async def log_attention_action(
     db.commit()
     db.refresh(attention_log)
     
-    return AttentionLogResponse(
-        id=attention_log.id,
-        node_id=attention_log.node_id,
-        action_type=attention_log.action_type,
-        timestamp=attention_log.timestamp.isoformat()
-    )
+    return attention_log
 
 
 @router.get("/weights/{node_id}", response_model=AttentionWeightsResponse)
 async def get_node_attention_weight(
-    node_id: int,
+    node_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -113,11 +114,10 @@ async def get_node_attention_weight(
         AttentionWeight.node_id == node_id
     ).first()
     
-    return AttentionWeightsResponse(
-        node_id=node_id,
-        weight=weight_record.weight if weight_record else 0.0,
-        last_updated=weight_record.last_updated.isoformat() if weight_record else None
-    )
+    if not weight_record:
+        return AttentionWeightsResponse(node_id=node_id, weight=0.0, last_updated=None)
+
+    return weight_record
 
 
 @router.get("/weights/all", response_model=List[AttentionWeightsResponse])
@@ -133,14 +133,7 @@ async def get_all_attention_weights(
         AttentionWeight.user_id == current_user.id
     ).all()
     
-    return [
-        AttentionWeightsResponse(
-            node_id=w.node_id,
-            weight=w.weight,
-            last_updated=w.last_updated.isoformat()
-        )
-        for w in weight_records
-    ]
+    return weight_records
 
 
 @router.get("/hot-nodes", response_model=List[AttentionWeightsResponse])
@@ -222,8 +215,8 @@ async def bulk_update_attention_weights(
 
 
 async def update_attention_weight(
-    user_id: int,
-    node_id: int,
+    user_id: uuid.UUID,
+    node_id: uuid.UUID,
     weight_delta: float,
     db: Session
 ):
@@ -297,4 +290,296 @@ async def get_daily_attention_analytics(
     return {
         "days": days,
         "data": result
+    }
+
+
+# ===== v0.3 新增API接口 =====
+
+@router.post("/feedback", response_model=dict)
+async def submit_node_feedback(
+    feedback: NodeFeedbackRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    提交节点反馈（v0.3新增）
+
+    允许用户对AI回复节点进行反馈，影响后续注意力权重计算
+    """
+    # 验证节点是否存在且属于当前用户
+    node = db.query(Node).filter(
+        Node.id == feedback.node_id,
+        Node.user_id == current_user.id
+    ).first()
+
+    if not node:
+        raise HTTPException(status_code=404, detail="节点不存在")
+
+    # 创建反馈类型的注意力日志
+    feedback_action = f"feedback_{feedback.feedback_type}"
+    weight_delta = 1.0 if feedback.feedback_type == "helpful" else -0.5
+
+    attention_log = AttentionLog(
+        user_id=current_user.id,
+        node_id=feedback.node_id,
+        action_type=feedback_action,
+        weight_delta=weight_delta,
+        action_metadata={
+            "feedback_type": feedback.feedback_type,
+            "comment": feedback.comment,
+            "node_type": node.type
+        }
+    )
+
+    db.add(attention_log)
+
+    # 更新节点注意力权重
+    await update_attention_weight(
+        user_id=current_user.id,
+        node_id=feedback.node_id,
+        weight_delta=weight_delta,
+        db=db
+    )
+
+    db.commit()
+
+    return {
+        "message": "反馈提交成功",
+        "node_id": feedback.node_id,
+        "feedback_type": feedback.feedback_type,
+        "weight_delta": weight_delta
+    }
+
+
+@router.get("/reasoning-chain/{node_id}", response_model=ReasoningChainResponse)
+async def get_reasoning_chain(
+    node_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    获取节点的推理链（v0.3新增）
+
+    显示AI生成该节点时参考的来源节点和推理路径
+    """
+    # 验证节点是否存在且属于当前用户
+    node = db.query(Node).filter(
+        Node.id == node_id,
+        Node.user_id == current_user.id
+    ).first()
+
+    if not node:
+        raise HTTPException(status_code=404, detail="节点不存在")
+
+    # 获取推理来源节点
+    source_nodes = []
+    reasoning_path = []
+
+    if node.reasoning_sources:
+        # 查询来源节点详情
+        source_node_objects = db.query(Node).filter(
+            Node.id.in_(node.reasoning_sources),
+            Node.user_id == current_user.id
+        ).all()
+
+        source_nodes = [
+            {
+                "id": src_node.id,
+                "type": src_node.type,
+                "content": src_node.get_display_content(),
+                "attention_weight": src_node.attention_weight or 0.0
+            }
+            for src_node in source_node_objects
+        ]
+
+        # 构建推理路径描述
+        reasoning_path = [
+            f"参考了 {len(source_nodes)} 个相关节点",
+            f"主要参考类型: {', '.join(set(src['type'] for src in source_nodes))}",
+            f"平均注意力权重: {sum(src['attention_weight'] for src in source_nodes) / len(source_nodes):.2f}" if source_nodes else "无来源节点"
+        ]
+
+    # 计算推理置信度（基于来源节点数量和注意力权重）
+    confidence_score = min(len(source_nodes) * 0.2 + (node.attention_weight or 0.0) * 0.1, 1.0)
+
+    return ReasoningChainResponse(
+        node_id=node_id,
+        source_nodes=source_nodes,
+        reasoning_path=reasoning_path,
+        confidence_score=confidence_score
+    )
+
+
+@router.get("/semantic-analysis/{node_id}", response_model=SemanticAnalysisResponse)
+async def get_semantic_analysis(
+    node_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    获取节点语义分析（v0.3新增）
+
+    分析节点的语义完整度和概念提取结果
+    """
+    # 验证节点是否存在且属于当前用户
+    node = db.query(Node).filter(
+        Node.id == node_id,
+        Node.user_id == current_user.id
+    ).first()
+
+    if not node:
+        raise HTTPException(status_code=404, detail="节点不存在")
+
+    # 如果节点还没有语义分析结果，进行基础分析
+    if not node.summary or not node.concepts:
+        # 简单的关键词提取（实际项目中可以使用NLP库）
+        content_lower = node.content.lower()
+        # 移除常见停用词和标点
+        stop_words = {'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'is', 'are', 'was', 'were'}
+        words = [word.strip('.,!?') for word in content_lower.split() if word.strip('.,!?') not in stop_words and len(word.strip('.,!?')) > 2]
+
+        # 提取概念关键词（前5个最长的词作为概念）
+        concepts = sorted(set(words), key=len, reverse=True)[:5]
+
+        # 生成简单摘要（前50个字符）
+        summary = node.content[:50] + "..." if len(node.content) > 50 else node.content
+
+        # 更新节点语义信息
+        node.summary = summary
+        node.concepts = concepts
+        db.commit()
+
+    return SemanticAnalysisResponse(
+        node_id=node_id,
+        summary=node.summary,
+        concepts=node.concepts or [],
+        semantic_score=node.get_semantic_score()
+    )
+
+
+@router.get("/heatmap-data", response_model=AttentionHeatmapData)
+async def get_attention_heatmap_data(
+    time_window_hours: int = 24,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    获取注意力热力图数据（v0.3新增）
+
+    返回指定时间窗口内的节点和注意力权重数据
+    """
+    since_time = datetime.utcnow() - timedelta(hours=time_window_hours)
+
+    # 获取用户的所有节点
+    nodes = db.query(Node).filter(Node.user_id == current_user.id).all()
+
+    # 获取时间窗口内的注意力权重
+    attention_weights = {}
+    for node in nodes:
+        # 计算基于日志的动态权重
+        recent_logs = db.query(AttentionLog).filter(
+            AttentionLog.user_id == current_user.id,
+            AttentionLog.node_id == node.id,
+            AttentionLog.timestamp >= since_time
+        ).all()
+
+        # 计算权重：基础权重 + 日志权重变化
+        dynamic_weight = node.attention_weight or 0.0
+        for log in recent_logs:
+            dynamic_weight += log.weight_delta or 0.0
+
+        attention_weights[node.id] = max(0.0, dynamic_weight)
+
+    # 获取边数据
+    # Assuming Edge model is available and imported
+    # from app.models.edge import Edge
+    # edges = db.query(Edge).filter(Edge.user_id == current_user.id).all()
+
+    # 格式化节点数据
+    nodes_data = [
+        {
+            "id": node.id,
+            "type": node.type,
+            "content": node.get_display_content(),
+            "attention_weight": attention_weights.get(node.id, 0.0),
+            "semantic_score": node.get_semantic_score()
+        }
+        for node in nodes
+    ]
+
+    # 格式化边数据
+    # edges_data = [
+    #     {
+    #         "id": edge.id,
+    #         "from_node_id": edge.from_node_id,
+    #         "to_node_id": edge.to_node_id,
+    #         "relation_type": edge.relation_type,
+    #         "attention_flow": min(
+    #             attention_weights.get(edge.from_node_id, 0.0),
+    #             attention_weights.get(edge.to_node_id, 0.0)
+    #         )  # 边的注意力流为两个节点中的较小值
+    #     }
+    #     for edge in edges
+    # ]
+
+    return AttentionHeatmapData(
+        nodes=nodes_data,
+        # edges=edges_data, # This line was commented out in the original file
+        attention_weights=attention_weights,
+        time_range=f"最近{time_window_hours}小时"
+    )
+
+
+@router.post("/logs/bulk-create", response_model=dict)
+async def bulk_create_attention_logs(
+    logs: List[AttentionLogCreate],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    批量创建注意力日志（v0.3新增）
+
+    用于前端批量上报用户行为，提高性能
+    """
+    created_count = 0
+    updated_nodes = set()
+
+    for log_data in logs:
+        # 验证节点权限
+        node = db.query(Node).filter(
+            Node.id == log_data.node_id,
+            Node.user_id == current_user.id
+        ).first()
+
+        if not node:
+            continue  # 跳过不存在或无权限的节点
+
+        # 创建注意力日志
+        attention_log = AttentionLog(
+            user_id=current_user.id,
+            node_id=log_data.node_id,
+            action_type=log_data.action_type,
+            weight_delta=log_data.weight_delta,
+            action_metadata=log_data.action_metadata
+        )
+
+        db.add(attention_log)
+        created_count += 1
+        updated_nodes.add(log_data.node_id)
+
+        # 更新节点注意力权重
+        if log_data.weight_delta and log_data.weight_delta != 0.0:
+            await update_attention_weight(
+                user_id=current_user.id,
+                node_id=log_data.node_id,
+                weight_delta=log_data.weight_delta,
+                db=db
+            )
+
+    db.commit()
+
+    return {
+        "message": f"成功创建 {created_count} 条注意力日志",
+        "created_count": created_count,
+        "updated_nodes": list(updated_nodes)
     }

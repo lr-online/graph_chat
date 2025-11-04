@@ -3,9 +3,11 @@
 定义用户表结构
 """
 
-from sqlalchemy import Column, Integer, String, DateTime, Text
+import uuid
+from sqlalchemy import Column, String, DateTime, Text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
+from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
 
 
@@ -13,7 +15,7 @@ class User(Base):
     """用户模型"""
     __tablename__ = "users"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     username = Column(String(50), unique=True, index=True, nullable=False)
     password_hash = Column(Text, nullable=False)
     role = Column(String(20), server_default='user', nullable=False)  # user or admin

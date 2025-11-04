@@ -4,12 +4,14 @@ import {
   LoginRequest,
   RegisterRequest,
   User,
-  CreateNodeRequest,
   Node,
-  CreateEdgeRequest,
   Edge,
   GraphData,
-  ApiResponse
+  AttentionLogCreateV3,
+  NodeFeedbackRequest,
+  ReasoningChainResponse,
+  SemanticAnalysisResponse,
+  AttentionHeatmapData
 } from '../types'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api/v1'
@@ -77,7 +79,7 @@ export const authAPI = {
 }
 
 export const messageAPI = {
-  sendMessage: async (content: string, parentNodeId?: number): Promise<any> => {
+  sendMessage: async (content: string, parentNodeId?: string): Promise<any> => {
     const response = await api.post('/ai/send-message', {
       content,
       parent_node_id: parentNodeId
@@ -97,17 +99,17 @@ export const graphAPI = {
     return response.data
   },
 
-  getNode: async (id: number): Promise<Node> => {
+  getNode: async (id: string): Promise<Node> => {
     const response = await api.get(`/graph/nodes/${id}`)
     return response.data
   },
 
-  updateNode: async (id: number, updates: Partial<Node>): Promise<Node> => {
+  updateNode: async (id: string, updates: Partial<Node>): Promise<Node> => {
     const response = await api.put(`/graph/nodes/${id}`, updates)
     return response.data
   },
 
-  deleteNode: async (id: number): Promise<void> => {
+  deleteNode: async (id: string): Promise<void> => {
     await api.delete(`/graph/nodes/${id}`)
   },
 
@@ -121,7 +123,7 @@ export const graphAPI = {
     return response.data
   },
 
-  deleteEdge: async (id: number): Promise<void> => {
+  deleteEdge: async (id: string): Promise<void> => {
     await api.delete(`/graph/edges/${id}`)
   },
 
@@ -135,20 +137,87 @@ export const graphAPI = {
     const response = await api.delete('/graph/clear')
     return response.data
   },
-}
 
-export const attentionAPI = {
-  // 记录注意力轨迹
-  logAttention: async (nodeId: number, actionType: string, actionData?: any): Promise<any> => {
-    const response = await api.post('/attention/log', {
-      node_id: nodeId,
-      action_type: actionType,
-      action_data: actionData ? JSON.stringify(actionData) : null
+  // ===== v0.3 节点语义化API =====
+
+  // 生成节点摘要
+  generateSummary: async (nodeId: string): Promise<any> => {
+    const response = await api.post(`/graph/nodes/${nodeId}/generate-summary`)
+    return response.data
+  },
+
+  // 提取节点概念
+  extractConcepts: async (nodeId: string): Promise<any> => {
+    const response = await api.post(`/graph/nodes/${nodeId}/extract-concepts`)
+    return response.data
+  },
+
+  // 更新推理来源
+  updateReasoningSources: async (nodeId: string, sourceIds: string[]): Promise<any> => {
+    const response = await api.post(`/graph/nodes/${nodeId}/update-reasoning-sources`, {
+      source_node_ids: sourceIds
     })
     return response.data
   },
 
-  // 获取热门节点
+  // 获取相关节点
+  getRelatedNodes: async (nodeId: string, limit: number = 5): Promise<any> => {
+    const response = await api.get(`/graph/nodes/${nodeId}/related-nodes`, {
+      params: { limit }
+    })
+    return response.data
+  },
+
+  // 批量语义更新
+  bulkSemanticUpdate: async (nodeIds: string[]): Promise<any> => {
+    const response = await api.post('/graph/nodes/bulk-semantic-update', {
+      node_ids: nodeIds
+    })
+    return response.data
+  },
+
+}
+
+export const attentionAPI = {
+  // 记录注意力轨迹 (v0.3增强版)
+  logAttentionV3: async (attentionData: AttentionLogCreateV3): Promise<any> => {
+    const response = await api.post('/attention/log', attentionData)
+    return response.data
+  },
+
+  // 批量记录注意力日志 (v0.3新增)
+  bulkLogAttention: async (logs: AttentionLogCreateV3[]): Promise<any> => {
+    const response = await api.post('/attention/logs/bulk-create', logs)
+    return response.data
+  },
+
+  // 提交节点反馈 (v0.3新增)
+  submitFeedback: async (feedback: NodeFeedbackRequest): Promise<any> => {
+    const response = await api.post('/attention/feedback', feedback)
+    return response.data
+  },
+
+  // 获取推理链 (v0.3新增)
+  getReasoningChain: async (nodeId: string): Promise<ReasoningChainResponse> => {
+    const response = await api.get(`/attention/reasoning-chain/${nodeId}`)
+    return response.data
+  },
+
+  // 获取语义分析 (v0.3新增)
+  getSemanticAnalysis: async (nodeId: string): Promise<SemanticAnalysisResponse> => {
+    const response = await api.get(`/attention/semantic-analysis/${nodeId}`)
+    return response.data
+  },
+
+  // 获取注意力热力图数据 (v0.3新增)
+  getHeatmapData: async (timeWindowHours: number = 24): Promise<AttentionHeatmapData> => {
+    const response = await api.get('/attention/heatmap-data', {
+      params: { time_window_hours: timeWindowHours }
+    })
+    return response.data
+  },
+
+  // 获取热门节点 (原有接口保持)
   getHotNodes: async (days: number = 7, limit: number = 10): Promise<any> => {
     const response = await api.get('/attention/hot-nodes', {
       params: { days, limit }

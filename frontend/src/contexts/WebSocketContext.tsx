@@ -18,7 +18,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
   const { token } = useAuthStore()
   const { handleWSMessage } = useGraphStore()
   const wsRef = useRef<WebSocket | null>(null)
-  const reconnectTimeoutRef = useRef<NodeJS.Timeout>()
+  const reconnectTimeoutRef = useRef<number>()
   const reconnectAttempts = useRef(0)
   const maxReconnectAttempts = 5
 

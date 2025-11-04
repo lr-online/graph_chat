@@ -6,8 +6,8 @@ import { GraphSearch } from '../components/GraphSearch'
 import { ContextMenu } from '../components/ContextMenu'
 import { Minimap } from '../components/Minimap'
 import { UserReview } from '../components/UserReview'
+import { MarkdownRenderer } from '../components/MarkdownRenderer'
 import { useWS } from '../contexts/WebSocketContext'
-import { graphAPI, attentionAPI } from '../services/api'
 import { attentionService } from '../services/attentionService'
 import { toast } from 'react-hot-toast'
 import { D3Node, D3Link, ZoomTransform, AttentionHeatmapConfig } from '../types'
@@ -59,6 +59,8 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
     node: null
   })
 
+  const [expandedContent, setExpandedContent] = useState<Set<string>>(new Set())
+
   // 组件加载时获取图谱数据
   useEffect(() => {
     loadGraph()
@@ -66,7 +68,7 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
 
   // 将后端数据转换为D3格式，过滤折叠的子节点
   const getVisibleNodes = () => {
-    const visibleNodeIds = new Set<number>()
+    const visibleNodeIds = new Set<string>()
     const collapsedSet = collapsedNodes
     
     // 遍历所有节点
@@ -86,9 +88,9 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
   }
 
   // 保持节点坐标稳定的辅助函数
-  const getStableNodePosition = (nodeId: number): { x: number; y: number } => {
+  const getStableNodePosition = (nodeId: string): { x: number; y: number } => {
     // 使用节点ID作为种子，确保每个节点有固定的位置
-    const seed = nodeId * 12345
+    const seed = parseInt(nodeId.substring(0, 8), 16) // Use first part of UUID
     const x = ((seed % 800) / 800) * 800 + 200
     const y = (((seed / 800) % 600) / 600) * 600 + 100
     return { x, y }
@@ -105,7 +107,7 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
   })
 
   // 创建节点ID到节点对象的映射
-  const nodeMap = new Map<number, D3Node>()
+  const nodeMap = new Map<string, D3Node>()
   displayNodes.forEach(node => {
     nodeMap.set(node.id, node)
   })
@@ -159,7 +161,7 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
     }
   }
   
-  const handleToggleCollapse = async (nodeId: number) => {
+  const handleToggleCollapse = async (nodeId: string) => {
     toggleNodeCollapse(nodeId)
     
     // 记录折叠/展开注意力
@@ -185,7 +187,7 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
     })
   }
 
-  const handleContextMenuAction = async (action: string, nodeId: number) => {
+  const handleContextMenuAction = async (action: string, nodeId: string) => {
     try {
       switch (action) {
         case 'view':
@@ -193,16 +195,13 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
           await attentionService.logNodeClick(nodeId)
           break
         case 'edit':
-          toast.info('编辑功能开发中...')
-          break
-        case 'star':
-          toast.success('收藏功能开发中...')
+          toast('编辑功能开发中...', { icon: 'ℹ️' })
           break
         case 'create_link':
-          toast.info('创建连线功能开发中...')
+          toast('创建连线功能开发中...', { icon: 'ℹ️' })
           break
         case 'focus':
-          const node = nodes.find(n => n.id === nodeId)
+          const node = displayNodes.find(n => n.id === nodeId)
           if (node && node.x !== undefined && node.y !== undefined) {
             setCurrentTransform({
               x: -node.x * 0.5,
@@ -211,23 +210,26 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
             })
           }
           break
-        case 'hide':
-          toast.info('隐藏节点功能开发中...')
-          break
         case 'ask_ai':
-          toast.info('AI询问功能开发中...')
+          // 基于当前节点创建新的对话
+          const currentNode = displayNodes.find(n => n.id === nodeId)
+          if (currentNode) {
+            const message = `基于"${currentNode.summary || currentNode.content.substring(0, 50)}..."这个节点，我想进一步了解：`
+            handleSendMessage(message)
+          }
           break
-        case 'enhance':
-          toast.info('智能扩展功能开发中...')
+        case 'generate_summary':
+          // 为当前节点生成摘要
+          toast('正在生成摘要...', { icon: '🤖' })
+          // 这里可以调用graphAPI.generateSummary(nodeId)
           break
-        case 'summarize':
-          toast.info('摘要生成功能开发中...')
-          break
-        case 'share':
-          toast.info('分享功能开发中...')
+        case 'extract_concepts':
+          // 为当前节点提取概念
+          toast('正在提取概念...', { icon: '🔍' })
+          // 这里可以调用graphAPI.extractConcepts(nodeId)
           break
         case 'delete':
-          toast.info('删除节点功能开发中...')
+          toast('删除节点功能开发中...', { icon: 'ℹ️' })
           break
       }
       
@@ -360,8 +362,6 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
                 links={displayEdges}
                 onNodeClick={handleNodeClick}
                 onNodeDragEnd={handleNodeDragEnd}
-                onNodeRightClick={handleNodeRightClick}
-                heatmapConfig={heatmapConfig}
                 onLinkCreate={async (source, target) => {
                   try {
                     await createEdge({
@@ -435,13 +435,35 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
                 </div>
                 <div>
                   <span className="text-gray-600">内容:</span>
-                  <p className="mt-1 text-gray-900 break-words">{selectedNode.content}</p>
+                  <div className="mt-1">
+                    <MarkdownRenderer
+                      content={selectedNode.content}
+                      className="text-gray-900"
+                      maxLines={expandedContent.has(selectedNode.id) ? undefined : (selectedNode.content.length > 200 ? 6 : 4)}
+                    />
+                    {selectedNode.content.length > 200 && (
+                      <button
+                        onClick={() => {
+                          const newExpanded = new Set(expandedContent)
+                          if (newExpanded.has(selectedNode.id)) {
+                            newExpanded.delete(selectedNode.id)
+                          } else {
+                            newExpanded.add(selectedNode.id)
+                          }
+                          setExpandedContent(newExpanded)
+                        }}
+                        className="mt-2 text-sm text-blue-600 hover:text-blue-800 underline"
+                      >
+                        {expandedContent.has(selectedNode.id) ? '收起内容' : '展开内容'}
+                      </button>
+                    )}
+                  </div>
                 </div>
-                {heatmapConfig.enabled && selectedNode.attentionWeight !== undefined && (
+                {heatmapConfig.enabled && selectedNode.attention_weight !== undefined && (
                   <div>
                     <span className="text-gray-600">注意力权重:</span>
                     <span className="ml-2 text-red-600 font-medium">
-                      {selectedNode.attentionWeight.toFixed(2)}
+                      {selectedNode.attention_weight.toFixed(2)}
                     </span>
                   </div>
                 )}
@@ -473,7 +495,7 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
               nodeId={contextMenu.node.id}
               nodeContent={contextMenu.node.content}
               nodeType={contextMenu.node.type}
-              attentionWeight={contextMenu.node.attentionWeight}
+              attentionWeight={contextMenu.node.attention_weight}
               onClose={() => setContextMenu({ ...contextMenu, show: false })}
               onAction={handleContextMenuAction}
             />

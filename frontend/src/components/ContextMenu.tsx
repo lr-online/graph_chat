@@ -2,15 +2,11 @@
 // 为图谱节点提供便捷的操作菜单
 
 import React, { useState, useEffect } from 'react'
-import { 
-  Edit3, 
-  Trash2, 
-  Eye, 
-  EyeOff, 
-  Link, 
-  Star, 
-  Share2, 
-  Copy, 
+import {
+  Trash2,
+  Eye,
+  Link,
+  Copy,
   Flag,
   MessageCircle,
   Zap,
@@ -22,13 +18,12 @@ interface ContextMenuProps {
   show: boolean
   x: number
   y: number
-  nodeId: number
+  nodeId: string
   nodeContent: string
   nodeType: string
   attentionWeight?: number
-  isBookmarked?: boolean
   onClose: () => void
-  onAction: (action: string, nodeId: number) => void
+  onAction: (action: string, nodeId: string) => void
 }
 
 export const ContextMenu: React.FC<ContextMenuProps> = ({
@@ -76,106 +71,85 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     }
   }, [show, onClose])
 
-  const menuItems = [
+  type MenuItem = {
+    action: string
+    label: string
+    icon: any
+    shortcut: string
+    active?: boolean
+    danger?: boolean
+  }
+
+  type MenuCategory = {
+    category: string
+    items: MenuItem[]
+  }
+
+  const menuItems: MenuCategory[] = [
     {
       category: '查看',
       items: [
-        { 
-          action: 'view', 
-          label: '查看详情', 
-          icon: Eye, 
-          shortcut: 'Enter' 
+        {
+          action: 'view',
+          label: '查看详情',
+          icon: Eye,
+          shortcut: 'Enter'
         },
-        { 
-          action: 'copy_content', 
-          label: '复制内容', 
-          icon: Copy, 
-          shortcut: 'Ctrl+C' 
-        }
-      ]
-    },
-    {
-      category: '编辑',
-      items: [
-        { 
-          action: 'edit', 
-          label: '编辑节点', 
-          icon: Edit3, 
-          shortcut: 'E' 
-        },
-        { 
-          action: 'star', 
-          label: isBookmarked ? '取消收藏' : '添加收藏', 
-          icon: Star, 
-          shortcut: 'S',
-          active: isBookmarked
+        {
+          action: 'copy_content',
+          label: '复制内容',
+          icon: Copy,
+          shortcut: 'Ctrl+C'
         }
       ]
     },
     {
       category: '组织',
       items: [
-        { 
-          action: 'create_link', 
-          label: '创建连线', 
-          icon: Link, 
-          shortcut: 'L' 
+        {
+          action: 'create_link',
+          label: '创建连线',
+          icon: Link,
+          shortcut: 'L'
         },
-        { 
-          action: 'focus', 
-          label: '聚焦节点', 
-          icon: Target, 
-          shortcut: 'F' 
-        },
-        { 
-          action: 'hide', 
-          label: '隐藏节点', 
-          icon: EyeOff, 
-          shortcut: 'H' 
+        {
+          action: 'focus',
+          label: '聚焦节点',
+          icon: Target,
+          shortcut: 'F'
         }
       ]
     },
     {
-      category: 'AI助手',
+      category: 'AI增强',
       items: [
-        { 
-          action: 'ask_ai', 
-          label: '询问AI', 
-          icon: MessageCircle, 
-          shortcut: 'A' 
+        {
+          action: 'ask_ai',
+          label: '基于此节点提问',
+          icon: MessageCircle,
+          shortcut: 'A'
         },
-        { 
-          action: 'enhance', 
-          label: '智能扩展', 
-          icon: Zap, 
-          shortcut: 'X' 
+        {
+          action: 'generate_summary',
+          label: '为此节点生成摘要',
+          icon: Flag,
+          shortcut: 'R'
         },
-        { 
-          action: 'summarize', 
-          label: '生成摘要', 
-          icon: Flag, 
-          shortcut: 'R' 
-        }
-      ]
-    },
-    {
-      category: '分享',
-      items: [
-        { 
-          action: 'share', 
-          label: '分享节点', 
-          icon: Share2, 
-          shortcut: 'Ctrl+S' 
+        {
+          action: 'extract_concepts',
+          label: '提取概念关键词',
+          icon: Zap,
+          shortcut: 'X'
         }
       ]
     },
     {
       category: '危险操作',
       items: [
-        { 
-          action: 'delete', 
-          label: '删除节点', 
-          icon: Trash2, 
+        {
+          action: 'delete',
+          label: '删除节点',
+          icon: Trash2,
           shortcut: 'Del',
           danger: true
         }
@@ -222,7 +196,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         <div className="flex items-center justify-between">
           <div>
             <div className="text-sm font-medium text-gray-900">
-              节点 #{nodeId}
+              节点 #{nodeId.substring(0, 8)}
             </div>
             <div className="text-xs text-gray-500">
               {nodeType} • 权重: {attentionWeight.toFixed(1)}

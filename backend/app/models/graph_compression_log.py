@@ -3,9 +3,11 @@
 用于跟踪图谱重组和压缩操作
 """
 
-from sqlalchemy import Column, Integer, Text, DateTime, ForeignKey, Index, JSON
+import uuid
+from sqlalchemy import Column, Text, DateTime, ForeignKey, JSON
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
+from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
 
 
@@ -14,8 +16,8 @@ class GraphCompressionLog(Base):
     
     __tablename__ = 'graph_compression_logs'
     
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey('users.id'), nullable=False, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey('users.id'), nullable=False, index=True)
     operation_type = Column(Text, nullable=False, index=True)  # aggregation, archive, summarize
     target_node_ids = Column(JSON, nullable=True)  # list of affected node IDs
     result_summary = Column(Text, nullable=True)

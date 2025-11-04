@@ -1,7 +1,7 @@
 // 注意力热力图组件
 // 显示节点注意力权重的热力图可视化
 
-import React, { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { TrendingUp, Settings, Eye, Filter } from 'lucide-react'
 import { AttentionWeight, AttentionHeatmapConfig } from '../types'
 import { getAttentionColor, ATTENTION_HEATMAP_PRESETS } from '../utils/attentionColors'
@@ -14,7 +14,6 @@ interface AttentionHeatmapProps {
 
 export const AttentionHeatmap: React.FC<AttentionHeatmapProps> = ({
   data,
-  timeRange,
   className
 }) => {
   const [config, setConfig] = useState<AttentionHeatmapConfig>(ATTENTION_HEATMAP_PRESETS.standard)
@@ -133,7 +132,7 @@ export const AttentionHeatmap: React.FC<AttentionHeatmapProps> = ({
 
       {/* 热力图网格 */}
       <div className="grid grid-cols-5 md:grid-cols-10 gap-2">
-        {sortedData.map((node, index) => {
+        {sortedData.map((node) => {
           const color = config.enabled 
             ? getAttentionColor(node.weight, minWeight, maxWeight, config.colorScale)
             : '#6b7280'

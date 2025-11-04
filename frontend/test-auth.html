@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Test Auth</title>
+</head>
+<body>
+    <h1>Testing Authentication</h1>
+    <div id="output"></div>
+    
+    <script>
+        // 模拟zustand persist存储的token
+        const mockAuthStorage = {
+            state: {
+                user: { id: 2, username: "testuser" },
+                token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZXN0dXNlciIsImV4cCI6MTc2Mjk0MDI1NH0.-QLqukBCoxLrRJg7hn2_-ry45PP6-x1y57onkhaEoT0",
+                isAuthenticated: true
+            },
+            version: 0
+        };
+        
+        // 存储到localStorage
+        localStorage.setItem('graphchat-auth-storage', JSON.stringify(mockAuthStorage));
+        
+        // 测试读取
+        const stored = localStorage.getItem('graphchat-auth-storage');
+        const parsed = JSON.parse(stored);
+        console.log('Stored auth data:', parsed);
+        
+        // 测试请求拦截器逻辑
+        const token = localStorage.getItem('graphchat-auth-storage');
+        if (token) {
+            const { state } = JSON.parse(token);
+            if (state?.token) {
+                console.log('Token found:', state.token.substring(0, 20) + '...');
+                document.getElementById('output').innerHTML = 'Token found in localStorage';
+            }
+        }
+    </script>
+</body>
+</html>

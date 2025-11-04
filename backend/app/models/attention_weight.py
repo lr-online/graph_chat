@@ -3,9 +3,11 @@
 用于跟踪每个节点的用户注意力权重
 """
 
-from sqlalchemy import Column, Integer, Float, DateTime, ForeignKey, Index
+import uuid
+from sqlalchemy import Column, Float, DateTime, ForeignKey, Index
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
+from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
 
 
@@ -14,9 +16,9 @@ class AttentionWeight(Base):
     
     __tablename__ = 'attention_weights'
     
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey('users.id'), nullable=False, index=True)
-    node_id = Column(Integer, ForeignKey('nodes.id'), nullable=False, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey('users.id'), nullable=False, index=True)
+    node_id = Column(UUID(as_uuid=True), ForeignKey('nodes.id'), nullable=False, index=True)
     weight = Column(Float, nullable=False, default=0.0, index=True)
     last_updated = Column(DateTime(timezone=True), server_default=func.now(), nullable=True)
     

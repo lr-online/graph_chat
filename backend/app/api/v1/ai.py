@@ -3,6 +3,7 @@ AI相关API路由
 与OpenAI交互、智能推荐等
 """
 
+import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
@@ -22,14 +23,14 @@ router = APIRouter()
 class SendMessageRequest(BaseModel):
     """发送消息请求"""
     content: str = Field(..., min_length=1, description="消息内容")
-    parent_node_id: Optional[int] = Field(None, description="父节点ID（可选）")
+    parent_node_id: Optional[uuid.UUID] = Field(None, description="父节点ID（可选）")
 
 
 class SendMessageResponse(BaseModel):
     """发送消息响应"""
     user_node: NodeResponse
     ai_node: NodeResponse
-    edge_id: int
+    edge_id: uuid.UUID
 
 
 @router.post("/send-message", response_model=SendMessageResponse)
@@ -195,7 +196,7 @@ async def send_message(
 
 @router.post("/recommend")
 async def get_recommendations(
-    current_node_id: int,
+    current_node_id: uuid.UUID,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):

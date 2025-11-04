@@ -2,39 +2,16 @@
 // 处理与后端注意力API的通信
 
 import { AttentionWeight, AttentionLogCreate } from '../types'
-
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
+import { api } from './api'
 
 export class AttentionService {
-  private token: string | null = null
-
-  constructor() {
-    // 从localStorage获取token
-    this.token = localStorage.getItem('access_token')
-  }
-
-  private getHeaders() {
-    return {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${this.token}`
-    }
-  }
 
   /**
    * 记录用户注意力行为
    */
   async logAttention(logData: AttentionLogCreate): Promise<boolean> {
     try {
-      const response = await fetch(`${API_BASE}/attention/log`, {
-        method: 'POST',
-        headers: this.getHeaders(),
-        body: JSON.stringify(logData)
-      })
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`)
-      }
-
+      await api.post('/attention/log', logData)
       return true
     } catch (error) {
       console.error('Failed to log attention:', error)
@@ -45,22 +22,13 @@ export class AttentionService {
   /**
    * 获取指定节点的注意力权重
    */
-  async getNodeAttentionWeight(nodeId: number): Promise<AttentionWeight | null> {
+  async getNodeAttentionWeight(nodeId: string): Promise<AttentionWeight | null> {
     try {
-      const response = await fetch(`${API_BASE}/attention/weights/${nodeId}`, {
-        method: 'GET',
-        headers: this.getHeaders()
-      })
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`)
-      }
-
-      const data = await response.json()
+      const response = await api.get(`/attention/weights/${nodeId}`)
       return {
-        node_id: data.node_id,
-        weight: data.weight,
-        last_updated: data.last_updated
+        node_id: response.data.node_id,
+        weight: response.data.weight,
+        last_updated: response.data.last_updated
       }
     } catch (error) {
       console.error('Failed to get node attention weight:', error)
@@ -73,17 +41,8 @@ export class AttentionService {
    */
   async getAllAttentionWeights(): Promise<AttentionWeight[]> {
     try {
-      const response = await fetch(`${API_BASE}/attention/weights/all`, {
-        method: 'GET',
-        headers: this.getHeaders()
-      })
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`)
-      }
-
-      const data = await response.json()
-      return data.map((item: any) => ({
+      const response = await api.get('/attention/weights/all')
+      return response.data.map((item: any) => ({
         node_id: item.node_id,
         weight: item.weight,
         last_updated: item.last_updated
@@ -99,20 +58,10 @@ export class AttentionService {
    */
   async getHotNodes(limit: number = 10, timeWindowHours: number = 24): Promise<AttentionWeight[]> {
     try {
-      const response = await fetch(
-        `${API_BASE}/attention/hot-nodes?limit=${limit}&time_window_hours=${timeWindowHours}`,
-        {
-          method: 'GET',
-          headers: this.getHeaders()
-        }
-      )
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`)
-      }
-
-      const data = await response.json()
-      return data.map((item: any) => ({
+      const response = await api.get('/attention/hot-nodes', {
+        params: { limit, time_window_hours: timeWindowHours }
+      })
+      return response.data.map((item: any) => ({
         node_id: item.node_id,
         weight: item.weight,
         last_updated: item.last_updated
@@ -126,18 +75,9 @@ export class AttentionService {
   /**
    * 批量更新注意力权重
    */
-  async bulkUpdateWeights(updates: { node_id: number, weight_delta: number }[]): Promise<boolean> {
+  async bulkUpdateWeights(updates: { node_id: string, weight_delta: number }[]): Promise<boolean> {
     try {
-      const response = await fetch(`${API_BASE}/attention/weights/bulk-update`, {
-        method: 'POST',
-        headers: this.getHeaders(),
-        body: JSON.stringify(updates)
-      })
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`)
-      }
-
+      await api.post('/attention/weights/bulk-update', updates)
       return true
     } catch (error) {
       console.error('Failed to bulk update weights:', error)
@@ -150,16 +90,10 @@ export class AttentionService {
    */
   async getDailyAttentionAnalytics(days: number = 7): Promise<any> {
     try {
-      const response = await fetch(`${API_BASE}/attention/analytics/daily?days=${days}`, {
-        method: 'GET',
-        headers: this.getHeaders()
+      const response = await api.get('/attention/analytics/daily', {
+        params: { days }
       })
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`)
-      }
-
-      return await response.json()
+      return response.data
     } catch (error) {
       console.error('Failed to get daily attention analytics:', error)
       return {}
@@ -191,33 +125,44 @@ export class AttentionService {
   /**
    * 便捷方法：记录点击节点
    */
-  async logNodeClick(nodeId: number, additionalData?: Record<string, any>): Promise<boolean> {
+  async logNodeClick(nodeId: string, additionalData?: Record<string, any>): Promise<boolean> {
     return this.logAttention({
       node_id: nodeId,
       action_type: 'click',
-      action_data: additionalData
+      metadata: additionalData
     })
   }
 
   /**
    * 便捷方法：记录节点悬停
    */
-  async logNodeHover(nodeId: number, durationMs?: number): Promise<boolean> {
+  async logNodeHover(nodeId: string, durationMs?: number): Promise<boolean> {
     return this.logAttention({
       node_id: nodeId,
       action_type: 'hover',
-      action_data: { duration_ms: durationMs }
+      metadata: { duration_ms: durationMs }
+    })
+  }
+
+  /**
+   * 便捷方法：记录节点拖拽
+   */
+  async logNodeDrag(nodeId: string, position?: { x: number, y: number }): Promise<boolean> {
+    return this.logAttention({
+      node_id: nodeId,
+      action_type: 'drag',
+      metadata: position
     })
   }
 
   /**
    * 便捷方法：记录节点编辑
    */
-  async logNodeEdit(nodeId: number, editType: string): Promise<boolean> {
+  async logNodeEdit(nodeId: string, editType: string): Promise<boolean> {
     return this.logAttention({
       node_id: nodeId,
       action_type: 'edit',
-      action_data: { edit_type: editType }
+      metadata: { edit_type: editType }
     })
   }
 }

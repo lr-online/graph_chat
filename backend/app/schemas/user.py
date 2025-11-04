@@ -3,6 +3,7 @@
 用于API请求和响应数据验证
 """
 
+import uuid
 from typing import Optional
 from pydantic import BaseModel, Field
 from datetime import datetime
@@ -25,8 +26,9 @@ class UserLogin(UserBase):
 
 class UserResponse(UserBase):
     """用户响应模型"""
-    id: int
+    id: uuid.UUID
     created_at: datetime
+    role: str
 
     class Config:
         from_attributes = True
@@ -34,7 +36,7 @@ class UserResponse(UserBase):
 
 class UserInDB(UserBase):
     """数据库用户模型（包含敏感信息）"""
-    id: int
+    id: uuid.UUID
     password_hash: str
     created_at: datetime
 

@@ -1,7 +1,7 @@
 // 图谱搜索组件
 // 提供强大的搜索功能，包括内容搜索、类型过滤、权重筛选等
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { 
   Search, 
   Filter, 
@@ -9,9 +9,6 @@ import {
   Clock, 
   Star, 
   TrendingUp, 
-  Tag,
-  Hash,
-  ArrowRight,
   Zap
 } from 'lucide-react'
 import { D3Node, D3Link } from '../types'
@@ -33,7 +30,6 @@ interface GraphSearchProps {
 
 export const GraphSearch: React.FC<GraphSearchProps> = ({
   nodes,
-  edges,
   onNodeSelect,
   onSearchResults,
   className
@@ -64,7 +60,7 @@ export const GraphSearch: React.FC<GraphSearchProps> = ({
     { value: 'user_message', label: '用户消息', color: '#3b82f6' },
     { value: 'ai_response', label: 'AI回复', color: '#10b981' },
     { value: 'condensed_message', label: '浓缩消息', color: '#8b5cf6' },
-    { type: 'reference_message', label: '引用消息', color: '#f59e0b' },
+    { value: 'reference_message', label: '引用消息', color: '#f59e0b' },
     { value: 'topic_node', label: '主题节点', color: '#ec4899' },
     { value: 'summary_node', label: '总结节点', color: '#06b6d4' }
   ]
@@ -115,11 +111,11 @@ export const GraphSearch: React.FC<GraphSearchProps> = ({
       }
 
       // 权重匹配
-      if (searchTerms.includes('high') && (node.attentionWeight || 0) > 2) {
+      if (searchTerms.includes('high') && (node.attention_weight || 0) > 2) {
         score += 15
         matchType = 'weight'
         highlights.push('high-weight')
-      } else if (searchTerms.includes('low') && (node.attentionWeight || 0) < 1) {
+      } else if (searchTerms.includes('low') && (node.attention_weight || 0) < 1) {
         score += 10
         matchType = 'weight'
         highlights.push('low-weight')
@@ -130,7 +126,7 @@ export const GraphSearch: React.FC<GraphSearchProps> = ({
         return
       }
 
-      const nodeWeight = node.attentionWeight || 0
+      const nodeWeight = node.attention_weight || 0
       if (nodeWeight < searchFilters.minWeight || nodeWeight > searchFilters.maxWeight) {
         return
       }
@@ -350,7 +346,7 @@ export const GraphSearch: React.FC<GraphSearchProps> = ({
                 <div className="px-3 py-2 text-xs text-gray-500 border-b border-gray-100">
                   找到 {results.length} 个结果
                 </div>
-                {results.map((result, index) => (
+                {results.map((result) => (
                   <button
                     key={result.node.id}
                     onClick={() => handleResultClick(result)}
@@ -361,7 +357,7 @@ export const GraphSearch: React.FC<GraphSearchProps> = ({
                         <div className="flex items-center gap-2 mb-1">
                           <span className="inline-block w-2 h-2 rounded-full bg-blue-500" />
                           <span className="text-sm font-medium text-gray-900">
-                            节点 #{result.node.id}
+                            节点 #{result.node.id.substring(0, 8)}
                           </span>
                           <span className="text-xs text-gray-500">({result.node.type})</span>
                         </div>
@@ -386,10 +382,10 @@ export const GraphSearch: React.FC<GraphSearchProps> = ({
                           <TrendingUp className="w-3 h-3" />
                           {result.relevanceScore}
                         </div>
-                        {(result.node.attentionWeight || 0) > 0 && (
+                        {(result.node.attention_weight || 0) > 0 && (
                           <div className="flex items-center gap-1 text-xs text-purple-600">
                             <Star className="w-3 h-3" />
-                            {result.node.attentionWeight?.toFixed(1)}
+                            {result.node.attention_weight?.toFixed(1)}
                           </div>
                         )}
                       </div>

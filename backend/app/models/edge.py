@@ -3,9 +3,11 @@
 定义图谱节点之间的连接关系
 """
 
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
+import uuid
+from sqlalchemy import Column, String, DateTime, ForeignKey
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
+from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
 
 
@@ -13,10 +15,10 @@ class Edge(Base):
     """图谱边模型（节点之间的连接）"""
     __tablename__ = "edges"
 
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
-    from_node_id = Column(Integer, ForeignKey("nodes.id"), nullable=False, index=True)
-    to_node_id = Column(Integer, ForeignKey("nodes.id"), nullable=False, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    from_node_id = Column(UUID(as_uuid=True), ForeignKey("nodes.id"), nullable=False, index=True)
+    to_node_id = Column(UUID(as_uuid=True), ForeignKey("nodes.id"), nullable=False, index=True)
     relation_type = Column(String(50), nullable=False, index=True)  # 因果/引用/主题相关
     edge_metadata = Column(String(500), nullable=True)  # 额外元数据（可选）
     created_at = Column(DateTime(timezone=True), server_default=func.now())

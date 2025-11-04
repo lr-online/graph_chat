@@ -58,8 +58,8 @@ export default function GraphVisualization({
       if (linkingState.sourceNode) {
         tempLink
           .attr('opacity', 1)
-          .attr('x1', linkingState.sourceNode.x)
-          .attr('y1', linkingState.sourceNode.y)
+          .attr('x1', linkingState.sourceNode.x || 0)
+          .attr('y1', linkingState.sourceNode.y || 0)
           .attr('x2', linkingState.currentX)
           .attr('y2', linkingState.currentY)
       } else {
@@ -110,7 +110,7 @@ export default function GraphVisualization({
     if (!simulation) {
       simulation = d3
         .forceSimulation<D3Node>(nodes)
-        .force('link', d3.forceLink<D3Node, D3Link>(links).id((d) => d.id.toString()).distance(250))
+        .force('link', d3.forceLink<D3Node, D3Link>(links).id((d) => d.id).distance(250))
         .force('charge', d3.forceManyBody().strength(-100))
         .force('center', d3.forceCenter(width / 2, height / 2))
         .force('collision', d3.forceCollide().radius((d: any) => getNodeRadius(d.content)).strength(1))
@@ -141,7 +141,7 @@ export default function GraphVisualization({
     const nodesGroup = container.append('g').attr('class', 'nodes')
     
     const nodeGroup = nodesGroup
-      .selectAll('.node-group')
+      .selectAll<SVGGElement, D3Node>('.node-group')
       .data(nodes, (d: any) => d.id)
       .join('g')
       .attr('class', 'node-group')
@@ -188,10 +188,11 @@ export default function GraphVisualization({
           onNodeClick?.(d)
         })
       
-      // 文本内容
+      // 文本内容 - 优先显示摘要
+      const displayText = d.summary || d.content || ''
       const lines: string[] = []
-      for (let i = 0; i < d.content.length; i += 15) {
-        lines.push(d.content.substring(i, i + 15))
+      for (let i = 0; i < displayText.length; i += 15) {
+        lines.push(displayText.substring(i, i + 15))
       }
       const displayLines = lines.slice(0, 4)
       if (lines.length > 4) {
@@ -214,7 +215,7 @@ export default function GraphVisualization({
 
       // 类型标签
       group.append('text')
-        .text(d.type === 'user_message' ? '用户' : 
+        .text(d.type === 'user_message' ? '用户' :
               d.type === 'ai_response' ? 'AI' : '')
         .attr('text-anchor', 'start')
         .attr('x', -dims.width / 2 + 8)
@@ -224,6 +225,20 @@ export default function GraphVisualization({
         .attr('font-weight', 'bold')
         .attr('pointer-events', 'none')
         .style('user-select', 'none')
+
+      // 语义化分数标签 (如果有概念或推理来源)
+      const hasSemanticData = (d.concepts && d.concepts.length > 0) || (d.reasoning_sources && d.reasoning_sources.length > 0)
+      if (hasSemanticData) {
+        group.append('text')
+          .text('♣')  // 语义化标识
+          .attr('text-anchor', 'end')
+          .attr('x', dims.width / 2 - 8)
+          .attr('y', -dims.height / 2 + 14)
+          .attr('font-size', '10px')
+          .attr('fill', 'rgba(255, 255, 255, 0.9)')
+          .attr('pointer-events', 'none')
+          .style('user-select', 'none')
+      }
 
       // 连线手柄
       group.append('circle')
@@ -310,8 +325,8 @@ export default function GraphVisualization({
     if (linkingState.sourceNode) {
       tempLink
         .attr('opacity', 1)
-        .attr('x1', linkingState.sourceNode.x)
-        .attr('y1', linkingState.sourceNode.y)
+        .attr('x1', linkingState.sourceNode.x || 0)
+        .attr('y1', linkingState.sourceNode.y || 0)
         .attr('x2', linkingState.currentX)
         .attr('y2', linkingState.currentY)
     } else {
