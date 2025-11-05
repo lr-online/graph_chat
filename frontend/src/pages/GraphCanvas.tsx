@@ -290,6 +290,13 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
     }
   }
 
+  const handleNodeSelectById = (nodeId: string) => {
+    const node = displayNodes.find(n => n.id === nodeId);
+    if (node) {
+      handleSearchNodeSelect(node);
+    }
+  };
+
   return (
     <div className="h-full w-full bg-gray-50 flex overflow-hidden">
       {/* 左侧工具栏 */}
