@@ -39,6 +39,7 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
     isReplayMode,
     enterReplayMode,
     exitReplayMode,
+    processingStatus,
   } = useGraphStore();
 
   const [selectedNode, setSelectedNode] = useState<D3Node | null>(null);
@@ -373,6 +374,19 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
           background: 'rgba(14, 17, 23, 0.95)',
           borderTop: '1px solid rgba(255, 255, 255, 0.1)'
         }}>
+          {/* AI处理状态提示 */}
+          {processingStatus && (
+            <div className="mb-3 px-4 py-2 rounded-lg flex items-center gap-2 animate-pulse" style={{
+              background: 'rgba(75, 158, 255, 0.1)',
+              border: '1px solid rgba(75, 158, 255, 0.2)'
+            }}>
+              <div className="w-2 h-2 rounded-full" style={{ background: '#4B9EFF' }}></div>
+              <span className="text-sm" style={{ color: 'rgba(75, 158, 255, 0.9)' }}>
+                {processingStatus}
+              </span>
+            </div>
+          )}
+          
           <MessageInput
             onSend={handleSendMessage}
             loading={!isConnected}

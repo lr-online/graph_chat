@@ -4,6 +4,7 @@ WebSocket相关API路由
 """
 
 import uuid
+import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, BackgroundTasks
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -21,6 +22,7 @@ import re
 from sklearn.cluster import KMeans
 import numpy as np
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -63,7 +65,7 @@ async def websocket_graph_endpoint(websocket: WebSocket):
         
         # 建立WebSocket连接
         manager.active_connections.setdefault(user_id, set()).add(websocket)
-        print(f"User {user_id} connected via WebSocket")
+        logger.info(f"User {user_id} connected via WebSocket")
         
         # 发送认证成功消息
         await websocket.send_json({"type": "auth_success", "message": "Authenticated"})
@@ -87,9 +89,9 @@ async def websocket_graph_endpoint(websocket: WebSocket):
                     await handle_send_message(websocket, user_id, message)
                     
             except json.JSONDecodeError:
-                print(f"Invalid JSON message: {data}")
+                logger.warning(f"Invalid JSON message: {data}")
             except Exception as e:
-                print(f"Error handling message: {e}")
+                logger.error(f"Error handling message: {e}")
                 await websocket.send_json({
                     "type": "error",
                     "message": str(e)
@@ -98,9 +100,9 @@ async def websocket_graph_endpoint(websocket: WebSocket):
     except WebSocketDisconnect:
         if user:
             manager.disconnect(websocket, user.id if hasattr(user, 'id') else user_id if 'user_id' in locals() else 0)
-            print(f"User disconnected")
+            logger.info(f"User disconnected")
     except Exception as e:
-        print(f"WebSocket error: {e}")
+        logger.error(f"WebSocket error: {e}")
         try:
             await websocket.close(code=1011, reason=str(e)[:100])
         except:
@@ -128,7 +130,7 @@ async def handle_send_message(websocket: WebSocket, user_id: uuid.UUID, message:
         
         # 阶段1: 立即创建并推送用户消息节点
         # 方案B：LLM提炼用户意图作为summary
-        print(f"[handle_send_message] 提炼用户意图...")
+        logger.info(f"提炼用户意图: {content[:50]}...")
         user_intent = await llm_service.extract_intent(content)
         
         user_node = Node(
@@ -142,7 +144,7 @@ async def handle_send_message(websocket: WebSocket, user_id: uuid.UUID, message:
         db.commit()
         db.refresh(user_node)
         
-        print(f"[handle_send_message] 用户意图提炼: {user_intent}")
+        logger.info(f"用户意图提炼完成: '{content[:30]}...' → '{user_intent}'")
         
         # 阶段1.1: 自动寻找上一次的用户消息节点（时序连接）
         if not parent_node_id:
@@ -170,7 +172,7 @@ async def handle_send_message(websocket: WebSocket, user_id: uuid.UUID, message:
             db.commit()
             db.refresh(parent_edge)
             
-            print(f"[handle_send_message] 创建时序边: {user_node.id} -> {parent_node_id}")
+            logger.info(f"创建时序边: {user_node.id} → {parent_node_id}")
         
         # 立即推送用户消息（给用户即时反馈）
         await manager.broadcast_graph_update(
@@ -182,6 +184,13 @@ async def handle_send_message(websocket: WebSocket, user_id: uuid.UUID, message:
             }
         )
         
+        # 发送状态消息：开始处理
+        await manager.send_personal_message({
+            "type": "processing_status",
+            "status": "thinking",
+            "message": "正在思考回复..."
+        }, user_id)
+        
         # 阶段2: 异步处理AI回复（不阻塞用户界面）
         # 注意：必须传递user_node.id而不是其他ID
         asyncio.create_task(
@@ -189,7 +198,7 @@ async def handle_send_message(websocket: WebSocket, user_id: uuid.UUID, message:
         )
         
     except Exception as e:
-        print(f"Error in handle_send_message: {e}")
+        logger.error(f"处理消息失败: {e}", exc_info=True)
         await websocket.send_json({
             "type": "error",
             "message": str(e)
@@ -202,35 +211,43 @@ async def generate_ai_response_async(user_id: uuid.UUID, user_node_id: uuid.UUID
     """异步生成AI回复并触发智能操作"""
     db = SessionLocal()
     try:
-        print(f"[generate_ai_response_async] 开始生成AI回复，user_content: {user_content[:50]}")
+        logger.info(f"开始生成AI回复: {user_content[:50]}...")
         
         # 获取上下文节点
         context_nodes = db.query(Node).filter(
             Node.user_id == user_id
         ).order_by(Node.created_at.desc()).limit(10).all()
         
-        print(f"[generate_ai_response_async] 上下文节点数量: {len(context_nodes)}")
+        logger.info(f"上下文节点数量: {len(context_nodes)}")
         
         # 调用LLM生成回复
         ai_response_content = await llm_service.generate_response(
             user_message=user_content,
             context_nodes=context_nodes
         )
-
-        print(f"[generate_ai_response_async] AI回复长度: {len(ai_response_content)}, 内容: {ai_response_content[:100]}")
+        
+        logger.info(f"AI回复生成完成，长度: {len(ai_response_content)}")
+        logger.debug(f"AI回复内容: {ai_response_content[:200]}")
+        
+        # 发送状态：正在提取知识点
+        await manager.send_personal_message({
+            "type": "processing_status",
+            "status": "extracting",
+            "message": "正在提取知识点..."
+        }, user_id)
         
         # ===== 方案B（纯知识图谱）：不创建AI回复节点，直接拆分成知识点 =====
-        print(f"[generate_ai_response_async] 开始提取知识点（方案B：纯知识图谱模式）...")
+        logger.info("开始提取知识点（方案B：纯知识图谱模式）...")
         knowledge_points = await llm_service.extract_knowledge_points(ai_response_content, max_points=7)
         
         # 验证user_node是否存在
         user_node = db.query(Node).filter(Node.id == user_node_id).first()
         if not user_node:
-            print(f"[generate_ai_response_async] 错误: user_node {user_node_id} 不存在")
+            logger.error(f"用户节点不存在: {user_node_id}")
             return
         
         if knowledge_points and len(knowledge_points) > 0:
-            print(f"[generate_ai_response_async] 提取到 {len(knowledge_points)} 个知识点，创建信息节点...")
+            logger.info(f"提取到 {len(knowledge_points)} 个知识点，创建信息节点...")
             
             created_nodes = []
             created_edges = []
@@ -277,60 +294,117 @@ async def generate_ai_response_async(user_id: uuid.UUID, user_node_id: uuid.UUID
             for edge in created_edges:
                 db.refresh(edge)
             
-            # ===== 智能发现知识点之间的语义关联 =====
+            # 发送状态：正在分析关联
+            await manager.send_personal_message({
+                "type": "processing_status",
+                "status": "analyzing",
+                "message": f"正在分析 {len(created_nodes)} 个知识点的关联..."
+            }, user_id)
+            
+            # ===== 使用LLM智能发现语义关联（更准确）=====
+            logger.info("开始LLM语义关联分析...")
+            
+            # 获取用户的所有历史节点（用于跨对话关联）
+            all_user_nodes = db.query(Node).filter(
+                Node.user_id == user_id,
+                Node.type.in_(["reference_message", "topic_node"])
+            ).all()
+            
+            # 排除刚创建的节点，只保留历史节点
+            historical_nodes = [n for n in all_user_nodes if n.id not in [cn.id for cn in created_nodes]]
+            
+            # 限制候选节点数量（最近的20个）
+            candidate_nodes = sorted(historical_nodes, key=lambda n: n.created_at, reverse=True)[:20]
+            
+            # 准备节点信息给LLM
+            new_nodes_info = [
+                {
+                    "id": str(node.id),
+                    "title": node.summary or "",
+                    "content": node.content or ""
+                }
+                for node in created_nodes
+            ]
+            
+            candidate_nodes_info = [
+                {
+                    "id": str(node.id),
+                    "title": node.summary or "",
+                    "content": node.content or ""
+                }
+                for node in candidate_nodes
+            ]
+            
             semantic_edges = []
-            for i, node_a in enumerate(created_nodes):
-                for j, node_b in enumerate(created_nodes[i+1:], i+1):
-                    # 策略1: 检查concepts重叠
-                    concepts_a = set(node_a.concepts or [])
-                    concepts_b = set(node_b.concepts or [])
-                    common_concepts = concepts_a.intersection(concepts_b)
+            
+            if len(new_nodes_info) > 0:
+                # 调用LLM发现语义关联
+                relations = await llm_service.discover_semantic_relations(
+                    new_nodes=new_nodes_info,
+                    candidate_nodes=candidate_nodes_info,
+                    max_relations=15
+                )
+                
+                logger.info(f"LLM发现 {len(relations)} 条语义关联")
+                
+                # 创建ID映射（前8位 -> 完整UUID）
+                id_map = {}
+                for node in created_nodes + candidate_nodes:
+                    id_map[str(node.id)[:8]] = node.id
+                
+                # 创建语义边
+                for rel in relations:
+                    from_id_short = rel.get('from_id', '')
+                    to_id_short = rel.get('to_id', '')
+                    reason = rel.get('reason', '语义相关')
                     
-                    # 策略2: 检查标题包含关系（更智能）
-                    title_a = (node_a.summary or "").lower()
-                    title_b = (node_b.summary or "").lower()
-                    content_a = (node_a.content or "").lower()
-                    content_b = (node_b.content or "").lower()
+                    # 匹配完整UUID
+                    from_id = id_map.get(from_id_short)
+                    to_id = id_map.get(to_id_short)
                     
-                    # 检查是否有包含/从属关系
-                    # 例如："积极主动的内涵" 包含 "积极主动"
-                    is_related = False
-                    relation_reason = ""
-                    
-                    if len(common_concepts) > 0:
-                        is_related = True
-                        relation_reason = f"共同概念: {list(common_concepts)}"
-                    elif len(title_a) >= 3 and title_a in title_b:
-                        is_related = True
-                        relation_reason = f"标题包含: {title_b} 包含 {title_a}"
-                    elif len(title_b) >= 3 and title_b in title_a:
-                        is_related = True
-                        relation_reason = f"标题包含: {title_a} 包含 {title_b}"
-                    elif len(title_a) >= 3 and (title_a in content_b or title_b in content_a):
-                        is_related = True
-                        relation_reason = "标题与内容相关"
-                    
-                    if is_related:
-                        semantic_edge = Edge(
-                            user_id=user_id,
-                            from_node_id=node_a.id,
-                            to_node_id=node_b.id,
-                            relation_type="语义关联",
-                            edge_metadata={
-                                "edge_type": "semantic",
-                                "auto_discovered": True,
-                                "relation_reason": relation_reason
-                            }
-                        )
-                        db.add(semantic_edge)
-                        semantic_edges.append(semantic_edge)
-                        print(f"[语义关联] {title_a} <-> {title_b}: {relation_reason}")
+                    if from_id and to_id and from_id != to_id:
+                        # 检查是否已存在相同的边（避免重复）
+                        existing = db.query(Edge).filter(
+                            Edge.from_node_id == from_id,
+                            Edge.to_node_id == to_id,
+                            Edge.relation_type == "语义关联"
+                        ).first()
+                        
+                        if not existing:
+                            is_cross_conversation = to_id in [n.id for n in candidate_nodes]
+                            
+                            semantic_edge = Edge(
+                                user_id=user_id,
+                                from_node_id=from_id,
+                                to_node_id=to_id,
+                                relation_type="语义关联",
+                                edge_metadata={
+                                    "edge_type": "semantic",
+                                    "auto_discovered": True,
+                                    "llm_generated": True,
+                                    "cross_conversation": is_cross_conversation,
+                                    "relation_reason": reason
+                                }
+                            )
+                            db.add(semantic_edge)
+                            semantic_edges.append(semantic_edge)
+                            
+                            # 获取节点标题用于日志
+                            from_title = next((n.summary for n in created_nodes + candidate_nodes if n.id == from_id), "")
+                            to_title = next((n.summary for n in created_nodes + candidate_nodes if n.id == to_id), "")
+                            
+                            if is_cross_conversation:
+                                logger.info(f"🔗 跨对话关联: {from_title} → {to_title} ({reason})")
+                            else:
+                                logger.info(f"🔗 语义关联: {from_title} ↔ {to_title} ({reason})")
+                        else:
+                            logger.debug(f"跳过已存在的关联: {from_id_short} -> {to_id_short}")
             
             if semantic_edges:
                 db.commit()
                 for edge in semantic_edges:
                     db.refresh(edge)
-                print(f"[generate_ai_response_async] 自动发现 {len(semantic_edges)} 条语义关联")
+                logger.info(f"自动发现 {len(semantic_edges)} 条语义关联")
             
             # 推送所有节点和边（一次性推送，减少闪烁）
             all_edges_to_push = created_edges + semantic_edges
@@ -344,10 +418,22 @@ async def generate_ai_response_async(user_id: uuid.UUID, user_node_id: uuid.UUID
                 }
             )
             
-            print(f"[generate_ai_response_async] ✅ 成功推送 {len(created_nodes)} 个知识点节点，{len(all_edges_to_push)} 条边")
-            print(f"[generate_ai_response_async] 📊 结构：用户问题 -> {len(created_nodes)} 个知识点，{len(semantic_edges)} 条语义关联")
+            logger.info(f"✅ 成功推送 {len(created_nodes)} 个知识点节点，{len(all_edges_to_push)} 条边")
+            logger.info(f"📊 图谱结构: 用户问题 → {len(created_nodes)} 个知识点，{len(semantic_edges)} 条语义关联")
+            
+            # 发送状态：处理完成
+            await manager.send_personal_message({
+                "type": "processing_status",
+                "status": "completed",
+                "message": f"知识图谱已更新",
+                "stats": {
+                    "knowledge_points": len(created_nodes),
+                    "semantic_relations": len(semantic_edges),
+                    "total_edges": len(all_edges_to_push)
+                }
+            }, user_id)
         else:
-            print(f"[generate_ai_response_async] 未提取到知识点，创建简单AI回复节点")
+            logger.warning(f"未提取到知识点，创建简单AI回复节点")
             # 如果无法提取知识点，创建简单的AI回复节点
             simple_ai_node = Node(
                 user_id=user_id,
@@ -389,9 +475,7 @@ async def generate_ai_response_async(user_id: uuid.UUID, user_node_id: uuid.UUID
         # await trigger_smart_operations_async(user_id, user_node_id, None)
 
     except Exception as e:
-        print(f"[generate_ai_response_async] 严重错误: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.error(f"AI响应生成严重错误: {e}", exc_info=True)
         
         # 发送错误通知给用户
         try:
@@ -407,7 +491,7 @@ async def generate_ai_response_async(user_id: uuid.UUID, user_node_id: uuid.UUID
 
 async def trigger_smart_operations_async(user_id: uuid.UUID, user_node_id: uuid.UUID, ai_node_id: uuid.UUID):
     """Asynchronously trigger and run smart operations."""
-    print(f"Triggering smart operations for user {user_id}")
+    logger.info(f"触发智能操作: user_id={user_id}")
     await check_and_create_topic_clusters(user_id)
     # await check_and_create_branch_summaries(user_id, ai_node_id)
 
@@ -441,7 +525,7 @@ async def check_and_create_topic_clusters(user_id: uuid.UUID):
 
         # Trigger clustering at certain thresholds
         if ai_nodes_count >= 5 and ai_nodes_count % 5 == 0:
-            print(f"Threshold reached. Running clustering for user {user_id}")
+            logger.info(f"达到阈值，开始聚类分析: user_id={user_id}")
             
             nodes_to_cluster = db.query(Node).filter(
                 Node.user_id == user_id,
@@ -523,10 +607,10 @@ async def check_and_create_topic_clusters(user_id: uuid.UUID):
                 created_topics += 1
 
             if created_topics > 0:
-                print(f"Auto-created {created_topics} topic clusters for user {user_id}")
+                logger.info(f"自动创建 {created_topics} 个主题聚类节点")
 
     except Exception as e:
-        print(f"Error in check_and_create_topic_clusters: {e}")
+        logger.error(f"主题聚类失败: {e}", exc_info=True)
     finally:
         db.close()
 
@@ -576,7 +660,7 @@ async def check_and_create_condensed_nodes(db: Session, user_id: uuid.UUID, new_
                 await create_condensed_node_async(db, user_id, source_node_ids)
 
     except Exception as e:
-        print(f"Error in check_and_create_condensed_nodes: {e}")
+        logger.error(f"创建浓缩节点失败: {e}", exc_info=True)
 
 
 async def check_and_create_branch_summaries(user_id: uuid.UUID, start_node_id: uuid.UUID):
@@ -597,7 +681,7 @@ async def check_and_create_branch_summaries(user_id: uuid.UUID, start_node_id: u
         branch_nodes.reverse() # Order from oldest to newest
 
         if len(branch_nodes) >= 5: # Threshold for creating a summary
-            print(f"Found a branch of {len(branch_nodes)} nodes. Creating summary.")
+            logger.info(f"发现 {len(branch_nodes)} 个节点的分支，创建总结...")
             
             branch_content = "\n".join([f"- {node.content}" for node in branch_nodes])
             summary_prompt = f"Please provide a one-paragraph summary of the following conversation branch:\n\n{branch_content}"
@@ -637,10 +721,10 @@ async def check_and_create_branch_summaries(user_id: uuid.UUID, start_node_id: u
                     "edges": new_edges
                 }
             )
-            print(f"Auto-created branch summary for user {user_id}")
+            logger.info(f"自动创建分支总结")
 
     except Exception as e:
-        print(f"Error in check_and_create_branch_summaries: {e}")
+        logger.error(f"创建分支总结失败: {e}", exc_info=True)
     finally:
         db.close()
 
@@ -705,10 +789,10 @@ async def create_condensed_node_async(db: Session, user_id: uuid.UUID, source_no
             }
         )
 
-        print(f"Auto-created condensed node for user {user_id} with {len(source_node_ids)} sources")
+        logger.info(f"自动创建浓缩节点，包含 {len(source_node_ids)} 个源节点")
 
     except Exception as e:
-        print(f"Error in create_condensed_node_async: {e}")
+        logger.error(f"创建浓缩节点失败: {e}", exc_info=True)
 
 
 async def create_topic_clusters_async(db: Session, user_id: uuid.UUID):
@@ -787,11 +871,11 @@ async def create_topic_clusters_async(db: Session, user_id: uuid.UUID):
 
                     created_topics += 1
 
-        if created_topics > 0:
-            print(f"Auto-created {created_topics} topic clusters for user {user_id}")
+                if created_topics > 0:
+                    logger.info(f"自动创建 {created_topics} 个主题节点")
 
     except Exception as e:
-        print(f"Error in create_topic_clusters_async: {e}")
+        logger.error(f"主题聚类失败: {e}", exc_info=True)
 
 
 async def create_branch_summary_async(db: Session, user_id: uuid.UUID, branch_node_ids: list[uuid.UUID]):
@@ -859,11 +943,11 @@ async def create_branch_summary_async(db: Session, user_id: uuid.UUID, branch_no
                 "edges": created_edges
             }
         )
-
-        print(f"Auto-created branch summary for user {user_id} with {len(branch_nodes)} nodes")
+        
+        logger.info(f"自动创建分支总结，包含 {len(branch_nodes)} 个节点")
 
     except Exception as e:
-        print(f"Error in create_branch_summary_async: {e}")
+        logger.error(f"创建分支总结失败: {e}", exc_info=True)
 
 
 def node_to_dict(node: Node) -> Dict[str, Any]:
@@ -897,3 +981,6 @@ def edge_to_dict(edge: Edge) -> Dict[str, Any]:
         "metadata": edge.edge_metadata,
         "created_at": edge.created_at.isoformat() if edge.created_at else None,
     }
+
+
+# 旧的规则匹配函数已删除，现在使用LLM智能发现语义关联

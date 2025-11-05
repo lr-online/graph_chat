@@ -71,6 +71,7 @@ export type WSMessageType =
   | 'nodes_added'
   | 'graph_cleared'
   | 'auth_success'
+  | 'processing_status'  // 处理状态消息
 
 export interface WSMessage {
   type: WSMessageType

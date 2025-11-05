@@ -16,6 +16,7 @@ interface GraphState {
   isReplayMode: boolean
   replayTimeRange: { start: string | null; end: string | null }
   replayTimestamp: string | null
+  processingStatus: string | null  // AI处理状态
 
   // 节点操作
   createNode: (node: Partial<Node>) => Promise<Node>
@@ -55,6 +56,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   isReplayMode: false,
   replayTimeRange: { start: null, end: null },
   replayTimestamp: null,
+  processingStatus: null,
 
   createNode: async (nodeData) => {
     const newNode = await graphAPI.createNode(nodeData)
@@ -240,6 +242,25 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       case 'graph_cleared': {
         // 图谱已清除
         set({ nodes: [], edges: [], selectedNode: null })
+        break
+      }
+      
+      case 'processing_status': {
+        // AI处理状态更新
+        console.log('Processing status update:', message)
+        const statusData = message.data || message
+        const statusMessage = statusData.message || statusData.status || '处理中...'
+        
+        console.log('Setting processingStatus:', statusMessage)
+        set({ processingStatus: statusMessage })
+        
+        // 如果是完成状态，2秒后自动清除
+        if (statusData.status === 'completed') {
+          setTimeout(() => {
+            console.log('Clearing processingStatus')
+            set({ processingStatus: null })
+          }, 2000)
+        }
         break
       }
       

@@ -6,6 +6,7 @@ LLM服务
 from typing import List, Dict, Any, Optional
 import httpx
 import logging
+import json_repair
 from app.core.config import settings
 from app.models.node import Node
 
@@ -228,7 +229,6 @@ AI回复内容：
                 llm_output = result["choices"][0]["message"]["content"].strip()
                 
                 # 提取JSON部分
-                import json
                 import re
                 
                 # 尝试提取```json ... ```中的内容
@@ -239,14 +239,121 @@ AI回复内容：
                     # 尝试直接解析
                     json_str = llm_output
                 
-                data = json.loads(json_str)
-                points = data.get('points', [])
+                # 使用json-repair处理可能损坏的JSON
+                data = json_repair.loads(json_str)
+                points = data.get('points', []) if isinstance(data, dict) else []
                 
                 logger.info(f"成功提取 {len(points)} 个知识点")
                 return points[:max_points]
                 
         except Exception as e:
             logger.error(f"提取知识点失败: {str(e)}")
+            return []
+
+    async def discover_semantic_relations(
+        self,
+        new_nodes: List[Dict[str, str]],
+        candidate_nodes: List[Dict[str, str]],
+        max_relations: int = 10
+    ) -> List[Dict[str, Any]]:
+        """
+        使用LLM智能发现节点间的语义关联
+        
+        Args:
+            new_nodes: 新创建的知识点节点 [{"id": "...", "title": "...", "content": "..."}]
+            candidate_nodes: 候选历史节点 [{"id": "...", "title": "...", "content": "..."}]
+            max_relations: 最多返回的关联数量
+            
+        Returns:
+            List[Dict]: [{"from_id": "...", "to_id": "...", "reason": "..."}]
+        """
+        # 构建节点信息
+        new_nodes_text = "\n".join([
+            f"[新{i+1}] ID:{n['id'][:8]} | {n['title']} - {n['content'][:40]}"
+            for i, n in enumerate(new_nodes)
+        ])
+        
+        candidate_nodes_text = "\n".join([
+            f"[历史{i+1}] ID:{n['id'][:8]} | {n['title']} - {n['content'][:40]}"
+            for i, n in enumerate(candidate_nodes)
+        ])
+        
+        relation_prompt = f"""你是一个知识图谱专家。请分析下面的节点，找出它们之间的语义关联。
+
+新节点（刚创建）：
+{new_nodes_text}
+
+候选历史节点（之前创建）：
+{candidate_nodes_text}
+
+请找出应该建立语义关联的节点对。语义关联包括：
+1. 包含关系（如"积极主动的内涵"包含"积极主动"）
+2. 从属关系（如"提示定律"从属于"习惯循环四定律"）
+3. 对比关系（如"好习惯" vs "坏习惯"）
+4. 因果关系（如"环境设计"导致"习惯养成"）
+5. 补充关系（如"理论"和"实践"）
+
+请以JSON格式返回：
+```json
+{{
+  "relations": [
+    {{
+      "from_id": "新节点ID前8位",
+      "to_id": "历史节点ID前8位或新节点ID",
+      "reason": "关联原因（15字以内）"
+    }}
+  ]
+}}
+```
+
+要求：
+- 最多返回{max_relations}个关联
+- 只返回确实有意义的关联（宁缺毋滥）
+- reason要简洁明确
+- 只返回JSON，不要其他内容"""
+
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {self.api_key}",
+                        "Content-Type": "application/json"
+                    },
+                    json={
+                        "model": self.model,
+                        "messages": [
+                            {"role": "system", "content": "你是一个知识图谱专家，擅长发现知识点之间的语义关联。"},
+                            {"role": "user", "content": relation_prompt}
+                        ],
+                        "max_tokens": 800,
+                        "temperature": 0.2,
+                    },
+                    timeout=30.0
+                )
+                
+                response.raise_for_status()
+                result = response.json()
+                llm_output = result["choices"][0]["message"]["content"].strip()
+                
+                # 提取JSON
+                import re
+                
+                json_match = re.search(r'```json\s*\n(.*?)\n```', llm_output, re.DOTALL)
+                if json_match:
+                    json_str = json_match.group(1)
+                else:
+                    json_str = llm_output
+                
+                # 使用json-repair处理可能损坏的JSON
+                data = json_repair.loads(json_str)
+                relations = data.get('relations', []) if isinstance(data, dict) else []
+                
+                logger.info(f"LLM发现 {len(relations)} 条语义关联")
+                return relations[:max_relations]
+                
+        except Exception as e:
+            logger.error(f"语义关联发现失败: {str(e)}")
             return []
 
     async def extract_intent(self, user_input: str) -> str:
@@ -259,8 +366,6 @@ AI回复内容：
         Returns:
             str: 简洁的核心意图（10字以内）
         """
-        if len(user_input) <= 15:
-            return user_input  # 已经很简短，直接返回
         
         intent_prompt = f"""请将下面的用户输入提炼成简短的核心意图（10字以内）：
 
@@ -275,10 +380,10 @@ AI回复内容：
 
 示例：
 输入："高效能人士的7个习惯是什么？它们对个人成长有什么帮助？我想详细了解一下。"
-输出："查询高效能7习惯"
+输出："高效能人士的7个习惯"
 
 输入："能不能介绍一下React框架的核心特性和优势？"
-输出："React核心特性"
+输出："React框架核心特性及优势"
 
 现在请提炼："""
 

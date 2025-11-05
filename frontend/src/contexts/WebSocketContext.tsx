@@ -78,7 +78,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
           return
         }
         
-        // 处理其他消息
+        // 处理所有其他消息（包括processing_status）
         handleWSMessage(message)
       } catch (error) {
         console.error('Failed to parse WebSocket message:', error)
