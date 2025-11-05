@@ -16,7 +16,7 @@ from app.models.attention_weight import AttentionWeight
 from app.api.v1.auth import get_current_user
 from app.schemas.attention import (
     AttentionLogCreate, AttentionLogResponse, AttentionWeightUpdate, AttentionWeightsResponse,
-    NodeFeedbackRequest, ReasoningChainResponse, SemanticAnalysisResponse, AttentionHeatmapData
+    NodeFeedbackRequest, ReasoningChainResponse, SemanticAnalysisResponse, AttentionHeatmapData, AttentionHeatmapResponse
 )
 from datetime import datetime, timedelta
 
@@ -583,3 +583,18 @@ async def bulk_create_attention_logs(
         "created_count": created_count,
         "updated_nodes": list(updated_nodes)
     }
+
+
+@router.get("/heatmap", response_model=AttentionHeatmapResponse)
+def get_attention_heatmap(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    获取当前用户的注意力热力图数据
+    """
+    weights = db.query(AttentionWeight).filter(AttentionWeight.user_id == current_user.id).all()
+    
+    heatmap_data = {weight.node_id: weight.weight for weight in weights}
+    
+    return AttentionHeatmapResponse(weights=heatmap_data)

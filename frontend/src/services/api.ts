@@ -39,7 +39,19 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
+    const status = error.response?.status
     const message = error.response?.data?.detail || '请求失败'
+    
+    // 401未授权或403禁止访问 - 自动跳转登录页
+    if (status === 401 || status === 403) {
+      toast.error('登录已过期，请重新登录')
+      // 清除token
+      localStorage.removeItem('graphchat-auth-storage')
+      // 跳转登录页
+      window.location.href = '/login'
+      return Promise.reject(error)
+    }
+    
     toast.error(message)
     return Promise.reject(error)
   }

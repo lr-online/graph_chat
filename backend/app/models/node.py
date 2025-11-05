@@ -23,7 +23,7 @@ class Node(Base):
     concepts = Column(ARRAY(String), nullable=True)  # 概念关键词数组（v0.3新增）
     reasoning_sources = Column(ARRAY(UUID(as_uuid=True)), nullable=True)  # 推理来源节点ID数组（v0.3新增）
     attention_weight = Column(Float, nullable=True, default=0.0)  # 注意力权重（v0.3新增）
-    node_metadata = Column(JSONB, default=dict)  # 额外元数据（升级为JSONB）
+    node_metadata = Column(JSONB, default=dict)  # 额外元数据（避免与SQLAlchemy的metadata冲突）
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 

@@ -1,8 +1,8 @@
-"""Initial migration with UUIDs
+"""plan_b_jsonb_edge_metadata
 
-Revision ID: 90fc66036b30
+Revision ID: f4d1763dc3f9
 Revises: 
-Create Date: 2025-11-04 18:49:44.711674
+Create Date: 2025-11-05 20:15:05.937329
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
-revision: str = '90fc66036b30'
+revision: str = 'f4d1763dc3f9'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -110,7 +110,7 @@ def upgrade() -> None:
     sa.Column('from_node_id', sa.UUID(), nullable=False),
     sa.Column('to_node_id', sa.UUID(), nullable=False),
     sa.Column('relation_type', sa.String(length=50), nullable=False),
-    sa.Column('edge_metadata', sa.String(length=500), nullable=True),
+    sa.Column('edge_metadata', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=True),
     sa.ForeignKeyConstraint(['from_node_id'], ['nodes.id'], ),
     sa.ForeignKeyConstraint(['to_node_id'], ['nodes.id'], ),

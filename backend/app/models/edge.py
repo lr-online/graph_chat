@@ -7,7 +7,7 @@ import uuid
 from sqlalchemy import Column, String, DateTime, ForeignKey
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, JSONB
 from app.database import Base
 
 
@@ -20,7 +20,7 @@ class Edge(Base):
     from_node_id = Column(UUID(as_uuid=True), ForeignKey("nodes.id"), nullable=False, index=True)
     to_node_id = Column(UUID(as_uuid=True), ForeignKey("nodes.id"), nullable=False, index=True)
     relation_type = Column(String(50), nullable=False, index=True)  # 因果/引用/主题相关
-    edge_metadata = Column(String(500), nullable=True)  # 额外元数据（可选）
+    edge_metadata = Column(JSONB, default=dict)  # 额外元数据（改为JSONB类型，避免与SQLAlchemy的metadata冲突）
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     # 关联关系

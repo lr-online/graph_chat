@@ -40,9 +40,7 @@ export interface Node {
   concepts?: string[]  // 概念关键词数组（v0.3新增）
   reasoning_sources?: string[]  // 推理来源节点ID数组（v0.3新增）
   attention_weight?: number  // 注意力权重（v0.3新增）
-  position_x: number
-  position_y: number
-  metadata: Record<string, any>
+  metadata?: Record<string, any>  // 额外元数据
   created_at: string
   updated_at: string
 }
@@ -50,8 +48,10 @@ export interface Node {
 export interface CreateNodeRequest {
   type: NodeType
   content: string
-  position_x?: number
-  position_y?: number
+  summary?: string
+  concepts?: string[]
+  reasoning_sources?: string[]
+  attention_weight?: number
   metadata?: Record<string, any>
 }
 
@@ -80,8 +80,10 @@ export interface WSMessage {
 
 export interface UpdateNodeRequest {
   content?: string
-  position_x?: number
-  position_y?: number
+  summary?: string
+  concepts?: string[]
+  reasoning_sources?: string[]
+  attention_weight?: number
   metadata?: Record<string, any>
 }
 
@@ -92,7 +94,7 @@ export interface Edge {
   from_node_id: string
   to_node_id: string
   relation_type: string
-  metadata?: string
+  metadata?: Record<string, any>  // 改为object类型，对应后端JSONB
   created_at: string
 }
 
@@ -100,7 +102,7 @@ export interface CreateEdgeRequest {
   from_node_id: string
   to_node_id: string
   relation_type: string
-  metadata?: string
+  metadata?: Record<string, any>  // 改为object类型
 }
 
 // 图谱数据类型

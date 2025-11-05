@@ -1,58 +1,56 @@
-import { Routes, Route, Navigate } from 'react-router-dom'
-import { useState } from 'react'
-import { useAuthStore } from './stores/authStore'
-import Login from './pages/Login'
-import GraphCanvas from './pages/GraphCanvas'
-import AdminDashboard from './pages/AdminDashboard'
-import Navbar from './components/Navbar'
-import { WebSocketProvider } from './contexts/WebSocketContext'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import GraphCanvas from './pages/GraphCanvas';
+import Login from './pages/Login';
+import { WebSocketProvider } from './contexts/WebSocketContext';
+import { Header } from './components/Header';
+import { useAuthStore } from './stores/authStore';
+import React from 'react';
+
+// 受保护的路由组件
+function ProtectedRoute({ children }: { children: React.ReactNode }) {
+  const { token, user } = useAuthStore();
+  const location = useLocation();
+  
+  // 检查token和user是否都存在
+  if (!token || !user) {
+    console.log('ProtectedRoute: 未登录，跳转到登录页');
+    return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+  
+  return <>{children}</>;
+}
 
 function App() {
-  const { isAuthenticated, user } = useAuthStore()
-  const [showClearConfirm, setShowClearConfirm] = useState(false)
+  const { token } = useAuthStore();
+  
+  // Apply dark theme to the root element
+  React.useEffect(() => {
+    document.documentElement.classList.add('dark');
+  }, []);
 
   return (
-    <WebSocketProvider>
-      <div className="h-screen bg-gray-50 flex flex-col overflow-hidden">
-        {isAuthenticated && (
-          <Navbar
-            onClearGraph={() => setShowClearConfirm(true)}
-            graphEmpty={false}
-          />
-        )}
-        <div className="flex-1 overflow-hidden">
-          <Routes>
-            <Route
-              path="/login"
-              element={!isAuthenticated ? <Login /> : <Navigate to="/" />}
-            />
-            <Route
-              path="/"
-              element={
-                isAuthenticated ? (
-                  <GraphCanvas
-                    showClearConfirm={showClearConfirm}
-                    setShowClearConfirm={setShowClearConfirm}
-                  />
-                ) : (
-                  <Navigate to="/login" />
-                )
-              }
-            />
-            <Route
-              path="/admin"
-              element={
-                isAuthenticated && user?.role === 'admin' ? (
-                  <AdminDashboard />
-                ) : (
-                  <Navigate to="/" />
-                )
-              }
-            />
-          </Routes>
-        </div>
-      </div>
-    </WebSocketProvider>
+    <Routes>
+      {/* 登录页面 */}
+      <Route path="/login" element={
+        token ? <Navigate to="/" replace /> : <Login />
+      } />
+      
+      {/* 主应用（需要登录） */}
+      <Route path="/*" element={
+        <ProtectedRoute>
+          <WebSocketProvider>
+            <div className="h-screen w-screen flex flex-col bg-background text-foreground">
+              <Header />
+              <div className="flex flex-1 overflow-hidden">
+                <Routes>
+                  <Route path="/" element={<GraphCanvas showClearConfirm={false} setShowClearConfirm={() => {}} />} />
+                </Routes>
+              </div>
+            </div>
+          </WebSocketProvider>
+        </ProtectedRoute>
+      } />
+    </Routes>
   )
 }
 

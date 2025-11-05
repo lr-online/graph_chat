@@ -13,7 +13,7 @@ from app.models.user import User
 from app.models.node import Node
 from app.models.edge import Edge
 from app.api.v1.auth import get_current_user
-from app.schemas.node import NodeResponse
+from app.schemas.graph import NodeResponse
 from app.core.websocket import manager
 from app.services.llm_service import llm_service
 
@@ -65,7 +65,7 @@ async def send_message(
         user_id=current_user.id,
         type="user_message",
         content=request.content,
-        node_metadata=None
+        node_metadata={}
     )
     db.add(user_node)
     db.commit()
@@ -105,7 +105,7 @@ async def send_message(
         user_id=current_user.id,
         type="ai_response",
         content=ai_response_content,
-        node_metadata=None
+        node_metadata={}
     )
     db.add(ai_node)
     db.commit()
@@ -138,60 +138,28 @@ async def send_message(
     if parent_node_id:
         db.refresh(parent_edge)
 
-    # 通过WebSocket推送图谱更新
+    # 通过WebSocket推送图谱更新（使用NodeResponse序列化）
+    from app.schemas.graph import NodeResponse, EdgeResponse
+    
+    user_node_response = NodeResponse.model_validate(user_node)
+    ai_node_response = NodeResponse.model_validate(ai_node)
+    edge_response = EdgeResponse.model_validate(edge)
+    
     await manager.broadcast_graph_update(
         user_id=current_user.id,
         update_type="nodes_added",
         data={
-            "user_node": {
-                "id": user_node.id,
-                "user_id": user_node.user_id,
-                "type": user_node.type,
-                "content": user_node.content,
-                "metadata": user_node.node_metadata or {},
-                "created_at": user_node.created_at.isoformat(),
-                "updated_at": user_node.updated_at.isoformat()
-            },
-            "ai_node": {
-                "id": ai_node.id,
-                "user_id": ai_node.user_id,
-                "type": ai_node.type,
-                "content": ai_node.content,
-                "metadata": ai_node.node_metadata or {},
-                "created_at": ai_node.created_at.isoformat(),
-                "updated_at": ai_node.updated_at.isoformat()
-            },
-            "edge": {
-                "id": edge.id,
-                "from_node_id": edge.from_node_id,
-                "to_node_id": edge.to_node_id,
-                "relation_type": edge.relation_type
-            }
+            "nodes": [user_node_response.model_dump(mode='json'), ai_node_response.model_dump(mode='json')],
+            "edges": [edge_response.model_dump(mode='json')]
         }
     )
 
-    # 手动序列化返回数据
-    return {
-        "user_node": {
-            "id": user_node.id,
-            "user_id": user_node.user_id,
-            "type": user_node.type,
-            "content": user_node.content,
-            "metadata": user_node.node_metadata or {},
-            "created_at": user_node.created_at,
-            "updated_at": user_node.updated_at
-        },
-        "ai_node": {
-            "id": ai_node.id,
-            "user_id": ai_node.user_id,
-            "type": ai_node.type,
-            "content": ai_node.content,
-            "metadata": ai_node.node_metadata or {},
-            "created_at": ai_node.created_at,
-            "updated_at": ai_node.updated_at
-        },
-        "edge_id": edge.id
-    }
+    # 使用Pydantic模型返回数据
+    return SendMessageResponse(
+        user_node=user_node_response,
+        ai_node=ai_node_response,
+        edge_id=edge.id
+    )
 
 
 @router.post("/recommend")
@@ -201,7 +169,7 @@ async def get_recommendations(
     current_user: User = Depends(get_current_user)
 ):
     """
-    获取AI推荐
+    获取AI推荐（基于当前节点和注意力权重）
 
     Args:
         current_node_id: 当前节点ID
@@ -209,10 +177,31 @@ async def get_recommendations(
         current_user: 当前登录用户
 
     Returns:
-        dict: 推荐结果
+        dict: 推荐相关节点列表
     """
-    # TODO: 实现智能推荐逻辑
-    return {"recommendations": "AI recommend endpoint - TODO"}
+    # 验证节点存在
+    current_node = db.query(Node).filter(
+        Node.id == current_node_id,
+        Node.user_id == current_user.id
+    ).first()
+    
+    if not current_node:
+        raise HTTPException(status_code=404, detail="节点不存在")
+    
+    # 简单实现：返回与当前节点相连的节点，按注意力权重排序
+    related_nodes = db.query(Node).join(
+        Edge, 
+        (Edge.to_node_id == Node.id) | (Edge.from_node_id == Node.id)
+    ).filter(
+        ((Edge.from_node_id == current_node_id) | (Edge.to_node_id == current_node_id)),
+        Node.user_id == current_user.id,
+        Node.id != current_node_id
+    ).order_by(Node.attention_weight.desc()).limit(5).all()
+    
+    from app.schemas.graph import NodeResponse
+    return {
+        "recommendations": [NodeResponse.model_validate(n).model_dump() for n in related_nodes]
+    }
 
 
 @router.post("/summarize")
@@ -221,14 +210,30 @@ async def summarize_graph(
     current_user: User = Depends(get_current_user)
 ):
     """
-    生成图谱总结
+    生成图谱总结（基于节点内容和结构）
 
     Args:
         db: 数据库会话
         current_user: 当前登录用户
 
     Returns:
-        dict: 图谱总结
+        dict: 图谱总结信息
     """
-    # TODO: 实现图谱总结逻辑
-    return {"summary": "Graph summary endpoint - TODO"}
+    # 统计信息
+    total_nodes = db.query(Node).filter(Node.user_id == current_user.id).count()
+    total_edges = db.query(Edge).filter(Edge.user_id == current_user.id).count()
+    
+    # 获取高权重节点（核心概念）
+    hot_nodes = db.query(Node).filter(
+        Node.user_id == current_user.id
+    ).order_by(Node.attention_weight.desc()).limit(5).all()
+    
+    from app.schemas.graph import NodeResponse
+    
+    return {
+        "summary": {
+            "total_nodes": total_nodes,
+            "total_edges": total_edges,
+            "core_concepts": [NodeResponse.model_validate(n).model_dump() for n in hot_nodes]
+        }
+    }

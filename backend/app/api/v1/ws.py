@@ -4,8 +4,9 @@ WebSocket相关API路由
 """
 
 import uuid
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, BackgroundTasks
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 from app.core.websocket import manager
 from app.core.security import verify_token
 from app.api.v1.auth import get_user_by_username
@@ -15,7 +16,10 @@ from app.models.edge import Edge
 from app.services.llm_service import llm_service
 import asyncio
 import json
-from typing import Dict, Any
+from typing import Dict, Any, List
+import re
+from sklearn.cluster import KMeans
+import numpy as np
 
 router = APIRouter()
 
@@ -123,45 +127,50 @@ async def handle_send_message(websocket: WebSocket, user_id: uuid.UUID, message:
             return
         
         # 阶段1: 立即创建并推送用户消息节点
+        # 方案B：LLM提炼用户意图作为summary
+        print(f"[handle_send_message] 提炼用户意图...")
+        user_intent = await llm_service.extract_intent(content)
+        
         user_node = Node(
             user_id=user_id,
             type="user_message",
-            content=content,
-            node_metadata=None
+            content=content,  # 保留完整原文
+            summary=user_intent,  # LLM提炼的核心意图
+            node_metadata={"original_input": content}
         )
         db.add(user_node)
         db.commit()
         db.refresh(user_node)
         
-        # 阶段1.1: 自动寻找父节点
+        print(f"[handle_send_message] 用户意图提炼: {user_intent}")
+        
+        # 阶段1.1: 自动寻找上一次的用户消息节点（时序连接）
         if not parent_node_id:
+            # 只连接到上一次用户消息，避免指向AI消息导致混乱
             parent = db.query(Node).filter(
                 Node.user_id == user_id,
-                Node.type == "ai_response"
+                Node.type == "user_message",
+                Node.id != user_node.id  # 排除当前节点
             ).order_by(Node.created_at.desc()).first()
-            
-            if not parent:
-                parent = db.query(Node).filter(
-                    Node.user_id == user_id,
-                    Node.type == "user_message"
-                ).order_by(Node.created_at.desc()).first()
             
             if parent:
                 parent_node_id = parent.id
         
-        # 阶段1.2: 如果有父节点，创建边连接
+        # 阶段1.2: 创建时序边（如果有父节点）
         parent_edge = None
         if parent_node_id:
             parent_edge = Edge(
                 user_id=user_id,
-                from_node_id=parent_node_id,
-                to_node_id=user_node.id,
-                relation_type="对话延续",
-                edge_metadata=None
+                from_node_id=user_node.id,       # 从当前节点
+                to_node_id=parent_node_id,        # 指向父节点（向上追溯）
+                relation_type="追溯自",
+                edge_metadata={"edge_type": "temporal", "auto_created": True}
             )
             db.add(parent_edge)
             db.commit()
             db.refresh(parent_edge)
+            
+            print(f"[handle_send_message] 创建时序边: {user_node.id} -> {parent_node_id}")
         
         # 立即推送用户消息（给用户即时反馈）
         await manager.broadcast_graph_update(
@@ -174,6 +183,7 @@ async def handle_send_message(websocket: WebSocket, user_id: uuid.UUID, message:
         )
         
         # 阶段2: 异步处理AI回复（不阻塞用户界面）
+        # 注意：必须传递user_node.id而不是其他ID
         asyncio.create_task(
             generate_ai_response_async(user_id, user_node.id, parent_node_id, content)
         )
@@ -189,13 +199,17 @@ async def handle_send_message(websocket: WebSocket, user_id: uuid.UUID, message:
 
 
 async def generate_ai_response_async(user_id: uuid.UUID, user_node_id: uuid.UUID, parent_node_id: uuid.UUID | None, user_content: str):
-    """异步生成AI回复"""
+    """异步生成AI回复并触发智能操作"""
     db = SessionLocal()
     try:
+        print(f"[generate_ai_response_async] 开始生成AI回复，user_content: {user_content[:50]}")
+        
         # 获取上下文节点
         context_nodes = db.query(Node).filter(
             Node.user_id == user_id
         ).order_by(Node.created_at.desc()).limit(10).all()
+        
+        print(f"[generate_ai_response_async] 上下文节点数量: {len(context_nodes)}")
         
         # 调用LLM生成回复
         ai_response_content = await llm_service.generate_response(
@@ -203,118 +217,316 @@ async def generate_ai_response_async(user_id: uuid.UUID, user_node_id: uuid.UUID
             context_nodes=context_nodes
         )
 
-        # 分析推理来源（基于上下文节点的相关性）
-        reasoning_sources = []
-        if context_nodes:
-            # 简单的相关性分析：选择最近的3个节点作为推理来源
-            for node in context_nodes[:3]:
-                if node.id != user_node_id:  # 不包含用户刚发的消息
-                    reasoning_sources.append(node.id)
-
-        # 生成摘要（简单的文本摘要）
-        summary = ai_response_content[:100] + "..." if len(ai_response_content) > 100 else ai_response_content
-
-        # 提取关键词（去除markdown格式后的关键词提取）
-        import re
-
-        # 去除markdown格式
-        clean_content = re.sub(r'\*\*.*?\*\*', '', ai_response_content)  # 去除粗体
-        clean_content = re.sub(r'###*', '', clean_content)  # 去除标题
-        clean_content = re.sub(r'```.*?```', '', clean_content, flags=re.DOTALL)  # 去除代码块
-        clean_content = re.sub(r'`.*?`', '', clean_content)  # 去除行内代码
-        clean_content = re.sub(r'\[.*?\]\(.*?\)', '', clean_content)  # 去除链接
-        clean_content = re.sub(r'[^\w\s\u4e00-\u9fff]', ' ', clean_content)  # 去除标点，保留中文和英文
-
-        # 分词并过滤
-        stop_words = {
-            'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by',
-            'is', 'are', 'was', 'were', 'be', 'been', 'have', 'has', 'had', 'do', 'does', 'did',
-            'will', 'would', 'could', 'should', 'may', 'might', 'can', 'this', 'that', 'these', 'those',
-            '我', '你', '他', '她', '它', '我们', '你们', '他们', '这', '那', '的', '了', '着', '过',
-            '在', '有', '和', '就', '都', '而', '及', '与', '着', '或', '一个', '没有', '很', '自己',
-            '---', '###', '####', '#####', '######'
-        }
-
-        words = []
-        for word in clean_content.lower().split():
-            clean_word = word.strip()
-            if len(clean_word) >= 2 and clean_word not in stop_words and not clean_word.isdigit():
-                words.append(clean_word)
-
-        # 词频统计，取最常见的关键词
-        word_freq = {}
-        for word in words:
-            word_freq[word] = word_freq.get(word, 0) + 1
-
-        concepts = sorted(word_freq.keys(), key=lambda w: word_freq[w], reverse=True)[:5]
-
-        # 创建AI响应节点
-        ai_node = Node(
-            user_id=user_id,
-            type="ai_response",
-            content=ai_response_content,
-            summary=summary,
-            concepts=concepts,
-            reasoning_sources=reasoning_sources,
-            attention_weight=1.0,  # 新AI回复默认权重为1.0
-            node_metadata={"response_length": len(ai_response_content)}
-        )
-        db.add(ai_node)
-        db.commit()
-        db.refresh(ai_node)
+        print(f"[generate_ai_response_async] AI回复长度: {len(ai_response_content)}, 内容: {ai_response_content[:100]}")
         
-        # 创建边：用户消息 -> AI回复
-        edge = Edge(
-            user_id=user_id,
-            from_node_id=user_node_id,
-            to_node_id=ai_node.id,
-            relation_type="因果",
-            edge_metadata=None
-        )
-        db.add(edge)
-        db.commit()
-        db.refresh(edge)
+        # ===== 方案B（纯知识图谱）：不创建AI回复节点，直接拆分成知识点 =====
+        print(f"[generate_ai_response_async] 开始提取知识点（方案B：纯知识图谱模式）...")
+        knowledge_points = await llm_service.extract_knowledge_points(ai_response_content, max_points=7)
         
-        # 推送AI回复节点
-        await manager.broadcast_graph_update(
-            user_id=user_id,
-            update_type="nodes_added",
-            data={
-                "nodes": [node_to_dict(ai_node)],
-                "edges": [edge_to_dict(edge)]
-            }
-        )
+        # 验证user_node是否存在
+        user_node = db.query(Node).filter(Node.id == user_node_id).first()
+        if not user_node:
+            print(f"[generate_ai_response_async] 错误: user_node {user_node_id} 不存在")
+            return
         
-        # ===== 智能节点创建 =====
-        # 在AI回复生成后，自动触发智能操作
-        await trigger_smart_operations_async(user_id, user_node_id, ai_node.id)
+        if knowledge_points and len(knowledge_points) > 0:
+            print(f"[generate_ai_response_async] 提取到 {len(knowledge_points)} 个知识点，创建信息节点...")
+            
+            created_nodes = []
+            created_edges = []
+            
+            for idx, point in enumerate(knowledge_points):
+                # 创建知识点节点（核心改进：AI原文存储在metadata中）
+                point_node = Node(
+                    user_id=user_id,
+                    type="reference_message",
+                    content=point.get('content', ''),
+                    summary=point.get('title', ''),
+                    concepts=[point.get('title', '')],
+                    reasoning_sources=[user_node_id],  # 来源于用户问题
+                    attention_weight=0.8,
+                    node_metadata={
+                        "auto_generated": True,
+                        "ai_source_text": ai_response_content,  # 【关键】完整AI原文
+                        "user_question": user_content,  # 用户问题
+                        "point_index": idx,
+                        "extraction_timestamp": str(db.query(func.now()).scalar())
+                    }
+                )
+                db.add(point_node)
+                db.flush()
+                
+                # 创建边1：用户问题 -> 知识点（直接连接）
+                user_to_point_edge = Edge(
+                    user_id=user_id,
+                    from_node_id=user_node_id,
+                    to_node_id=point_node.id,
+                    relation_type="引出知识点",
+                    edge_metadata={"edge_type": "structural", "order": idx}
+                )
+                db.add(user_to_point_edge)
+                created_edges.append(user_to_point_edge)
+                
+                created_nodes.append(point_node)
+            
+            db.commit()
+            
+            # 刷新所有对象
+            for node in created_nodes:
+                db.refresh(node)
+            for edge in created_edges:
+                db.refresh(edge)
+            
+            # ===== 智能发现知识点之间的语义关联 =====
+            semantic_edges = []
+            for i, node_a in enumerate(created_nodes):
+                for j, node_b in enumerate(created_nodes[i+1:], i+1):
+                    # 策略1: 检查concepts重叠
+                    concepts_a = set(node_a.concepts or [])
+                    concepts_b = set(node_b.concepts or [])
+                    common_concepts = concepts_a.intersection(concepts_b)
+                    
+                    # 策略2: 检查标题包含关系（更智能）
+                    title_a = (node_a.summary or "").lower()
+                    title_b = (node_b.summary or "").lower()
+                    content_a = (node_a.content or "").lower()
+                    content_b = (node_b.content or "").lower()
+                    
+                    # 检查是否有包含/从属关系
+                    # 例如："积极主动的内涵" 包含 "积极主动"
+                    is_related = False
+                    relation_reason = ""
+                    
+                    if len(common_concepts) > 0:
+                        is_related = True
+                        relation_reason = f"共同概念: {list(common_concepts)}"
+                    elif len(title_a) >= 3 and title_a in title_b:
+                        is_related = True
+                        relation_reason = f"标题包含: {title_b} 包含 {title_a}"
+                    elif len(title_b) >= 3 and title_b in title_a:
+                        is_related = True
+                        relation_reason = f"标题包含: {title_a} 包含 {title_b}"
+                    elif len(title_a) >= 3 and (title_a in content_b or title_b in content_a):
+                        is_related = True
+                        relation_reason = "标题与内容相关"
+                    
+                    if is_related:
+                        semantic_edge = Edge(
+                            user_id=user_id,
+                            from_node_id=node_a.id,
+                            to_node_id=node_b.id,
+                            relation_type="语义关联",
+                            edge_metadata={
+                                "edge_type": "semantic",
+                                "auto_discovered": True,
+                                "relation_reason": relation_reason
+                            }
+                        )
+                        db.add(semantic_edge)
+                        semantic_edges.append(semantic_edge)
+                        print(f"[语义关联] {title_a} <-> {title_b}: {relation_reason}")
+            
+            if semantic_edges:
+                db.commit()
+                for edge in semantic_edges:
+                    db.refresh(edge)
+                print(f"[generate_ai_response_async] 自动发现 {len(semantic_edges)} 条语义关联")
+            
+            # 推送所有节点和边（一次性推送，减少闪烁）
+            all_edges_to_push = created_edges + semantic_edges
+            
+            await manager.broadcast_graph_update(
+                user_id=user_id,
+                update_type="nodes_added",
+                data={
+                    "nodes": [node_to_dict(node) for node in created_nodes],
+                    "edges": [edge_to_dict(edge) for edge in all_edges_to_push]
+                }
+            )
+            
+            print(f"[generate_ai_response_async] ✅ 成功推送 {len(created_nodes)} 个知识点节点，{len(all_edges_to_push)} 条边")
+            print(f"[generate_ai_response_async] 📊 结构：用户问题 -> {len(created_nodes)} 个知识点，{len(semantic_edges)} 条语义关联")
+        else:
+            print(f"[generate_ai_response_async] 未提取到知识点，创建简单AI回复节点")
+            # 如果无法提取知识点，创建简单的AI回复节点
+            simple_ai_node = Node(
+                user_id=user_id,
+                type="ai_response",
+                content=ai_response_content,
+                summary=ai_response_content[:100] if len(ai_response_content) > 100 else ai_response_content,
+                node_metadata={"simple_response": True}
+            )
+            db.add(simple_ai_node)
+            
+            simple_edge = None
+            if user_node:
+                simple_edge = Edge(
+                    user_id=user_id,
+                    from_node_id=user_node_id,
+                    to_node_id=simple_ai_node.id,
+                    relation_type="因果",
+                    edge_metadata=None
+                )
+                db.add(simple_edge)
+            
+            db.commit()
+            db.refresh(simple_ai_node)
+            if simple_edge:
+                db.refresh(simple_edge)
+            
+            await manager.broadcast_graph_update(
+                user_id=user_id,
+                update_type="nodes_added",
+                data={
+                    "nodes": [node_to_dict(simple_ai_node)],
+                    "edges": [edge_to_dict(simple_edge)] if simple_edge else []
+                }
+            )
+        
+        # ===== 智能节点创建 (后台任务) =====
+        # 在知识点创建后，可以触发主题聚类等智能操作
+        # 注意：方案B中没有ai_node，这里暂时跳过
+        # await trigger_smart_operations_async(user_id, user_node_id, None)
 
     except Exception as e:
-        print(f"Error in generate_ai_response_async: {e}")
-        # 可以考虑向用户发送错误通知
-        await manager.send_personal_message({
-            "type": "error",
-            "message": "AI响应生成失败，请重试"
-        }, user_id)
+        print(f"[generate_ai_response_async] 严重错误: {e}")
+        import traceback
+        traceback.print_exc()
+        
+        # 发送错误通知给用户
+        try:
+            await manager.send_personal_message({
+                "type": "error",
+                "message": f"AI响应生成失败: {str(e)}"
+            }, user_id)
+        except:
+            pass
     finally:
         db.close()
 
 
 async def trigger_smart_operations_async(user_id: uuid.UUID, user_node_id: uuid.UUID, ai_node_id: uuid.UUID):
-    """异步触发智能节点创建操作"""
+    """Asynchronously trigger and run smart operations."""
+    print(f"Triggering smart operations for user {user_id}")
+    await check_and_create_topic_clusters(user_id)
+    # await check_and_create_branch_summaries(user_id, ai_node_id)
+
+
+def run_clustering(embeddings: np.ndarray, node_ids: List[uuid.UUID]):
+    """Synchronous function to run CPU-bound clustering."""
+    if len(embeddings) < 3:
+        return {}
+
+    # Determine the optimal number of clusters
+    num_clusters = max(2, min(5, len(embeddings) // 3))
+    
+    kmeans = KMeans(n_clusters=num_clusters, random_state=0, n_init=10)
+    kmeans.fit(embeddings)
+    
+    clusters = {i: [] for i in range(num_clusters)}
+    for i, node_id in enumerate(node_ids):
+        clusters[kmeans.labels_[i]].append(node_id)
+        
+    return clusters
+
+
+async def check_and_create_topic_clusters(user_id: uuid.UUID):
+    """Check for clustering opportunities and create topic nodes."""
     db = SessionLocal()
     try:
-        # 检查是否需要创建浓缩节点
-        await check_and_create_condensed_nodes(db, user_id, ai_node_id)
+        ai_nodes_count = db.query(Node).filter(
+            Node.user_id == user_id,
+            Node.type == "ai_response"
+        ).count()
 
-        # 检查是否需要主题聚类
-        await check_and_create_topic_clusters(db, user_id)
+        # Trigger clustering at certain thresholds
+        if ai_nodes_count >= 5 and ai_nodes_count % 5 == 0:
+            print(f"Threshold reached. Running clustering for user {user_id}")
+            
+            nodes_to_cluster = db.query(Node).filter(
+                Node.user_id == user_id,
+                Node.type == "ai_response"
+            ).all()
 
-        # 检查是否需要分支总结
-        await check_and_create_branch_summaries(db, user_id, ai_node_id)
+            # Asynchronously get embeddings for all nodes
+            embedding_tasks = [llm_service.get_embedding(node.content) for node in nodes_to_cluster if node.content]
+            embeddings_list = await asyncio.gather(*embedding_tasks)
+            
+            # Filter out nodes where embedding failed
+            valid_nodes_with_embeddings = [
+                (nodes_to_cluster[i], emb) for i, emb in enumerate(embeddings_list) if emb is not None
+            ]
+
+            if len(valid_nodes_with_embeddings) < 3:
+                return
+
+            node_ids = [node.id for node, emb in valid_nodes_with_embeddings]
+            embeddings = np.array([emb for node, emb in valid_nodes_with_embeddings])
+
+            # Run the CPU-bound clustering in a separate thread
+            clusters = await asyncio.to_thread(run_clustering, embeddings, node_ids)
+
+            if not clusters:
+                return
+
+            created_topics = 0
+            for cluster_id, node_ids in clusters.items():
+                if len(node_ids) < 2:
+                    continue
+
+                # Get the content of the clustered nodes
+                clustered_nodes = db.query(Node).filter(Node.id.in_(node_ids)).all()
+                
+                # Use LLM to generate a topic name for the cluster
+                topic_prompt = "Generate a short, concise topic title (4-6 words) for a cluster of nodes with the following content:\n\n"
+                for i, node in enumerate(clustered_nodes[:5]): # Use up to 5 nodes for the prompt
+                    topic_prompt += f"{i+1}. {node.summary or node.content[:100]}\n"
+                
+                topic_name = await llm_service.generate_response(user_message=topic_prompt, context_nodes=[])
+
+                # Create the topic node
+                topic_node = Node(
+                    user_id=user_id,
+                    type="topic_node",
+                    content=f"# {topic_name}",
+                    summary=f"A cluster of {len(node_ids)} nodes related to '{topic_name}'",
+                    reasoning_sources=node_ids,
+                    attention_weight=1.2,
+                    node_metadata={"cluster_size": len(node_ids), "auto_generated": True}
+                )
+                db.add(topic_node)
+                db.commit()
+                db.refresh(topic_node)
+
+                # Create edges from the topic node to each node in the cluster
+                new_edges = []
+                for node_id in node_ids:
+                    edge = Edge(
+                        user_id=user_id,
+                        from_node_id=topic_node.id,
+                        to_node_id=node_id,
+                        relation_type="主题包含",
+                    )
+                    db.add(edge)
+                    new_edges.append(edge_to_dict(edge))
+                db.commit()
+
+                # Broadcast the new topic node and its edges
+                await manager.broadcast_graph_update(
+                    user_id,
+                    "nodes_added",
+                    {
+                        "nodes": [node_to_dict(topic_node)],
+                        "edges": new_edges
+                    }
+                )
+                created_topics += 1
+
+            if created_topics > 0:
+                print(f"Auto-created {created_topics} topic clusters for user {user_id}")
 
     except Exception as e:
-        print(f"Error in smart operations: {e}")
+        print(f"Error in check_and_create_topic_clusters: {e}")
     finally:
         db.close()
 
@@ -367,41 +579,70 @@ async def check_and_create_condensed_nodes(db: Session, user_id: uuid.UUID, new_
         print(f"Error in check_and_create_condensed_nodes: {e}")
 
 
-async def check_and_create_topic_clusters(db: Session, user_id: uuid.UUID):
-    """检查并创建主题聚类"""
+async def check_and_create_branch_summaries(user_id: uuid.UUID, start_node_id: uuid.UUID):
+    """Check for long branches and create summary nodes."""
+    db = SessionLocal()
     try:
-        # 统计用户AI节点数量
-        ai_nodes_count = db.query(Node).filter(
-            Node.user_id == user_id,
-            Node.type == "ai_response"
-        ).count()
+        # Traverse upwards from the start_node_id to find the branch
+        branch_nodes = []
+        current_node = db.query(Node).filter(Node.id == start_node_id).first()
+        while current_node and len(branch_nodes) < 7: # Limit branch length for summarization
+            branch_nodes.append(current_node)
+            # Find the parent node (assuming a simple linear chain for now)
+            parent_edge = db.query(Edge).filter(Edge.to_node_id == current_node.id).first()
+            if not parent_edge:
+                break
+            current_node = db.query(Node).filter(Node.id == parent_edge.from_node_id).first()
+        
+        branch_nodes.reverse() # Order from oldest to newest
 
-        # 每当AI节点数量达到阈值时，触发主题聚类
-        if ai_nodes_count >= 5 and ai_nodes_count % 3 == 0:  # 每3个节点检查一次
-            await create_topic_clusters_async(db, user_id)
+        if len(branch_nodes) >= 5: # Threshold for creating a summary
+            print(f"Found a branch of {len(branch_nodes)} nodes. Creating summary.")
+            
+            branch_content = "\n".join([f"- {node.content}" for node in branch_nodes])
+            summary_prompt = f"Please provide a one-paragraph summary of the following conversation branch:\n\n{branch_content}"
 
-    except Exception as e:
-        print(f"Error in check_and_create_topic_clusters: {e}")
+            summary_text = await llm_service.generate_response(user_message=summary_prompt, context_nodes=[])
+            
+            summary_node = Node(
+                user_id=user_id,
+                type="summary_node",
+                content=f"## Branch Summary\n\n{summary_text}",
+                summary="Branch Summary",
+                reasoning_sources=[node.id for node in branch_nodes],
+                attention_weight=1.5,
+                node_metadata={"branch_size": len(branch_nodes), "auto_generated": True}
+            )
+            db.add(summary_node)
+            db.commit()
+            db.refresh(summary_node)
 
+            new_edges = []
+            for node in branch_nodes:
+                edge = Edge(
+                    user_id=user_id,
+                    from_node_id=node.id,
+                    to_node_id=summary_node.id,
+                    relation_type="总结自",
+                )
+                db.add(edge)
+                new_edges.append(edge_to_dict(edge))
+            db.commit()
 
-async def check_and_create_branch_summaries(db: Session, user_id: uuid.UUID, ai_node_id: uuid.UUID):
-    """检查并创建分支总结"""
-    try:
-        # 获取最近的节点分支
-        recent_nodes = db.query(Node).filter(
-            Node.user_id == user_id,
-            Node.created_at >= db.query(Node).filter(
-                Node.id == ai_node_id
-            ).first().created_at
-        ).order_by(Node.created_at.desc()).limit(10).all()
-
-        # 如果分支节点足够多，创建总结
-        if len(recent_nodes) >= 5:
-            branch_node_ids = [node.id for node in recent_nodes]
-            await create_branch_summary_async(db, user_id, branch_node_ids)
+            await manager.broadcast_graph_update(
+                user_id,
+                "nodes_added",
+                {
+                    "nodes": [node_to_dict(summary_node)],
+                    "edges": new_edges
+                }
+            )
+            print(f"Auto-created branch summary for user {user_id}")
 
     except Exception as e:
         print(f"Error in check_and_create_branch_summaries: {e}")
+    finally:
+        db.close()
 
 
 async def create_condensed_node_async(db: Session, user_id: uuid.UUID, source_node_ids: list[uuid.UUID]):

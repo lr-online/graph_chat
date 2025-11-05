@@ -22,6 +22,7 @@ interface ContextMenuProps {
   nodeContent: string
   nodeType: string
   attentionWeight?: number
+  isBookmarked?: boolean
   onClose: () => void
   onAction: (action: string, nodeId: string) => void
 }

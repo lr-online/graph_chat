@@ -1,630 +1,398 @@
-import { useState, useEffect, useCallback } from 'react'
-import { useGraphStore } from '../stores/graphStore'
-import GraphVisualization from '../components/GraphVisualization'
-import MessageInput from '../components/MessageInput'
-import { GraphSearch } from '../components/GraphSearch'
-import { ContextMenu } from '../components/ContextMenu'
-import { Minimap } from '../components/Minimap'
-import { UserReview } from '../components/UserReview'
-import { MarkdownRenderer } from '../components/MarkdownRenderer'
-import { useWS } from '../contexts/WebSocketContext'
-import { attentionService } from '../services/attentionService'
-import { toast } from 'react-hot-toast'
-import { D3Node, D3Link, ZoomTransform, AttentionHeatmapConfig } from '../types'
-import { ATTENTION_HEATMAP_PRESETS } from '../utils/attentionColors'
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
-  Trash2,
-  BarChart3,
+  X,
   Settings,
-  Layers,
+  BarChart3,
   Target,
-  ChevronRight,
-  ChevronLeft
-} from 'lucide-react'
-import {
-  Drawer,
-  DrawerContent,
-  DrawerHeader,
-  DrawerTitle,
-  DrawerDescription,
-} from '@/components/ui/drawer';
-import { Switch } from '@/components/ui/switch';
+  ChevronLeft,
+  Flame,
+} from 'lucide-react';
 import { Label } from '@/components/ui/label';
-import { HeatmapLegend } from '@/components/HeatmapLegend';
 import { Button } from '@/components/ui/button';
+import GraphSearch from '@/components/GraphSearch';
+import GraphVisualization from '@/components/GraphVisualization';
+import { Minimap } from '@/components/Minimap';
+import { ContextMenu } from '@/components/ContextMenu';
+import { useGraphStore } from '@/stores/graphStore';
+import { useWS } from '@/contexts/WebSocketContext';
+import MessageInput from '@/components/MessageInput';
+import { HeatmapLegend } from '@/components/HeatmapLegend';
 import { TimelineSlider } from '@/components/TimelineSlider';
-import { D3Graph } from '../types';
+import { Sidebar } from '@/components/Sidebar';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { D3Node, D3Link } from '@/types';
+import { cn } from '@/lib/utils';
 
 interface GraphCanvasProps {
-  showClearConfirm: boolean
-  setShowClearConfirm: (show: boolean) => void
+  showClearConfirm: boolean;
+  setShowClearConfirm: (show: boolean) => void;
 }
 
 export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: GraphCanvasProps) {
   const {
     nodes,
     edges,
-    selectedNode,
-    setSelectedNode,
+    isLoading,
     loadGraph,
-    createEdge,
-    clearGraph,
-    collapsedNodes,
-    toggleNodeCollapse,
     isHeatmapVisible,
     toggleHeatmap,
     isReplayMode,
     enterReplayMode,
     exitReplayMode,
   } = useGraphStore();
-  const [d3Graph, setD3Graph] = useState<D3Graph>({ nodes: [], links: [] });
-  
-  const { send: sendWS, isConnected } = useWS()
-  
-  // 新增状态
-  const [showUserReview, setShowUserReview] = useState(false)
-  const [heatmapConfig, setHeatmapConfig] = useState<AttentionHeatmapConfig>(ATTENTION_HEATMAP_PRESETS.standard)
-  const [currentTransform, setCurrentTransform] = useState<ZoomTransform>({ x: 0, y: 0, k: 1 })
-  const [searchResults, setSearchResults] = useState<any[]>([])
-  const [contextMenu, setContextMenu] = useState<{
-    show: boolean
-    x: number
-    y: number
-    node: D3Node | null
-  }>({
-    show: false,
-    x: 0,
-    y: 0,
-    node: null
-  })
 
+  const [selectedNode, setSelectedNode] = useState<D3Node | null>(null);
+  const [searchResults, setSearchResults] = useState<D3Node[]>([]);
+  const [contextMenu, setContextMenu] = useState<{show: boolean, node: D3Node | null, position: {x: number, y: number}}>({show: false, node: null, position: {x: 0, y: 0}});
+  const [collapsedNodes, setCollapsedNodes] = useState(new Set<string>());
+  const [viewBox, setViewBox] = useState<[number, number, number, number]>([0, 0, 0, 0]);
+  const [graphSize, setGraphSize] = useState({ width: 0, height: 0 });
   const [expandedContent, setExpandedContent] = useState<Set<string>>(new Set())
+  const graphContainerRef = useRef<HTMLDivElement>(null);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
-  // 组件加载时获取图谱数据
+  const { send: sendMessage, isConnected } = useWS();
+
   useEffect(() => {
-    loadGraph()
-  }, [])
+    loadGraph();
+  }, [loadGraph]);
 
-  // 将后端数据转换为D3格式，过滤折叠的子节点
-  const getVisibleNodes = () => {
-    const visibleNodeIds = new Set<string>()
-    const collapsedSet = collapsedNodes
-    
-    // 遍历所有节点
-    nodes.forEach(node => {
-      // 检查节点是否被折叠
-      const isHidden = edges.some(edge => {
-        const parentId = edge.from_node_id
-        return edge.to_node_id === node.id && collapsedSet.has(parentId)
-      })
-      
-      if (!isHidden) {
-        visibleNodeIds.add(node.id)
+  useEffect(() => {
+    const observer = new ResizeObserver(entries => {
+      if (entries[0]) {
+        const { width, height } = entries[0].contentRect;
+        setGraphSize({ width, height });
       }
-    })
-    
-    return nodes.filter(node => visibleNodeIds.has(node.id))
-  }
-
-  // 保持节点坐标稳定的辅助函数
-  const getStableNodePosition = (nodeId: string): { x: number; y: number } => {
-    // 使用节点ID作为种子，确保每个节点有固定的位置
-    const seed = parseInt(nodeId.substring(0, 8), 16) // Use first part of UUID
-    const x = ((seed % 800) / 800) * 800 + 200
-    const y = (((seed / 800) % 600) / 600) * 600 + 100
-    return { x, y }
-  }
-
-  const visibleNodes = getVisibleNodes()
-  const displayNodes: D3Node[] = visibleNodes.map(node => {
-    const position = getStableNodePosition(node.id)
-    return {
-      ...node,
-      x: position.x,
-      y: position.y,
+    });
+    const container = graphContainerRef.current;
+    if (container) {
+      observer.observe(container);
     }
-  })
-
-  // 创建节点ID到节点对象的映射
-  const nodeMap = new Map<string, D3Node>()
-  displayNodes.forEach(node => {
-    nodeMap.set(node.id, node)
-  })
-
-  const displayEdges: D3Link[] = edges
-    .filter(edge => {
-      // 只显示可见节点之间的边
-      const visibleIds = new Set(visibleNodes.map(n => n.id))
-      return visibleIds.has(edge.from_node_id) && visibleIds.has(edge.to_node_id)
-    })
-    .map(edge => ({
-      ...edge,
-      source: nodeMap.get(edge.from_node_id) || edge.from_node_id,
-      target: nodeMap.get(edge.to_node_id) || edge.to_node_id,
-    }))
-
-  // 检查是否为空图谱
-  const isEmpty = displayNodes.length === 0
-
-  const handleSendMessage = (content: string) => {
-    if (!isConnected) {
-      toast.error('WebSocket未连接，请稍候...')
-      return
-    }
-    
-    // 通过WebSocket发送消息
-    sendWS({
-      type: 'send_message',
-      content: content,
-      parent_node_id: selectedNode?.id
-    })
-  }
-
-  const handleNodeClick = async (node: D3Node) => {
-    setSelectedNode(selectedNode?.id === node.id ? null : node)
-    
-    // 记录点击注意力
-    try {
-      await attentionService.logNodeClick(node.id)
-    } catch (error) {
-      console.error('Failed to log attention:', error)
-    }
-  }
-
-  // 拖动节点记录注意力
-  const handleNodeDragEnd = async (node: D3Node) => {
-    try {
-      await attentionService.logNodeDrag(node.id)
-    } catch (error) {
-      console.error('Failed to log drag attention:', error)
-    }
-  }
-  
-  const handleToggleCollapse = async (nodeId: string) => {
-    toggleNodeCollapse(nodeId)
-    
-    // 记录折叠/展开注意力
-    try {
-      const actionType = collapsedNodes.has(nodeId) ? 'expand' : 'collapse'
-      await attentionService.logAttention({
-        node_id: nodeId,
-        action_type: actionType
-      })
-    } catch (error) {
-      console.error('Failed to log attention:', error)
-    }
-  }
-
-  // 处理右键菜单
-  const handleNodeRightClick = (event: React.MouseEvent, node: D3Node) => {
-    event.preventDefault()
-    setContextMenu({
-      show: true,
-      x: event.clientX,
-      y: event.clientY,
-      node
-    })
-  }
-
-  const handleContextMenuAction = async (action: string, nodeId: string) => {
-    try {
-      switch (action) {
-        case 'view':
-          setSelectedNode(nodes.find(n => n.id === nodeId) || null)
-          await attentionService.logNodeClick(nodeId)
-          break
-        case 'edit':
-          toast('编辑功能开发中...', { icon: 'ℹ️' })
-          break
-        case 'create_link':
-          toast('创建连线功能开发中...', { icon: 'ℹ️' })
-          break
-        case 'focus':
-          const node = displayNodes.find(n => n.id === nodeId)
-          if (node && node.x !== undefined && node.y !== undefined) {
-            setCurrentTransform({
-              x: -node.x * 0.5,
-              y: -node.y * 0.5,
-              k: 1.5
-            })
-          }
-          break
-        case 'ask_ai':
-          // 基于当前节点创建新的对话
-          const currentNode = displayNodes.find(n => n.id === nodeId)
-          if (currentNode) {
-            const message = `基于"${currentNode.summary || currentNode.content.substring(0, 50)}..."这个节点，我想进一步了解：`
-            handleSendMessage(message)
-          }
-          break
-        case 'generate_summary':
-          // 为当前节点生成摘要
-          toast('正在生成摘要...', { icon: '🤖' })
-          // 这里可以调用graphAPI.generateSummary(nodeId)
-          break
-        case 'extract_concepts':
-          // 为当前节点提取概念
-          toast('正在提取概念...', { icon: '🔍' })
-          // 这里可以调用graphAPI.extractConcepts(nodeId)
-          break
-        case 'delete':
-          toast('删除节点功能开发中...', { icon: 'ℹ️' })
-          break
+    return () => {
+      if (container) {
+        observer.unobserve(container);
       }
-      
-      // 记录操作注意力
-      await attentionService.logAttention({
-        node_id: nodeId,
-        action_type: action
-      })
-    } catch (error) {
-      console.error('Failed to execute context menu action:', error)
-    }
-  }
+    };
+  }, []);
 
-  const handleSearchNodeSelect = (node: D3Node) => {
-    setSelectedNode(node)
-    // 聚焦到选中的节点
-    if (node.x !== undefined && node.y !== undefined) {
-      setCurrentTransform({
-        x: -node.x * 0.5,
-        y: -node.y * 0.5,
-        k: 1.5
-      })
-    }
-  }
-
-  // 稳定化的搜索结果处理函数
-  const handleSearchResults = useCallback((results: any[]) => {
-    setSearchResults(results)
-  }, [])
-
-  const handleClearGraph = async () => {
-    try {
-      await clearGraph()
-      toast.success('图谱已清除')
-      setShowClearConfirm(false)
-    } catch (error) {
-      console.error('Failed to clear graph:', error)
-      toast.error('清除图谱失败')
-    }
-  }
-
-  const handleNodeSelectById = (nodeId: string) => {
-    const node = displayNodes.find(n => n.id === nodeId);
-    if (node) {
-      handleSearchNodeSelect(node);
+  const handleSendMessage = (message: string) => {
+    if (message.trim() !== '') {
+      const parentNodeId = selectedNode ? selectedNode.id : null;
+      sendMessage({
+        type: 'send_message',
+        content: message,
+        parent_node_id: parentNodeId,
+      });
     }
   };
 
+  const displayNodes = React.useMemo(() => {
+    if (searchResults.length > 0) {
+      const searchResultIds = new Set(searchResults.map(n => n.id));
+      return nodes.filter(n => searchResultIds.has(n.id));
+    }
+    return nodes;
+  }, [nodes, searchResults]);
+
+  const displayLinks: D3Link[] = React.useMemo(() => {
+    // 创建所有节点ID的Set用于快速查找
+    const allNodeIds = new Set(nodes.map(n => n.id));
+    const visibleNodeIds = new Set(displayNodes.map(n => n.id));
+    
+    // 将Edge转换为D3Link格式，并过滤掉引用不存在节点的边
+    return edges
+      .filter(edge => {
+        // 必须同时满足：1. 节点存在于总节点列表 2. 节点在可见节点列表
+        const sourceExists = allNodeIds.has(edge.from_node_id);
+        const targetExists = allNodeIds.has(edge.to_node_id);
+        const sourceVisible = visibleNodeIds.has(edge.from_node_id);
+        const targetVisible = visibleNodeIds.has(edge.to_node_id);
+        
+        if (!sourceExists || !targetExists) {
+          console.warn(`Edge references non-existent nodes: ${edge.from_node_id} -> ${edge.to_node_id}`);
+          return false;
+        }
+        
+        return sourceVisible && targetVisible;
+      })
+      .map(edge => ({
+        ...edge,
+        source: edge.from_node_id,
+        target: edge.to_node_id
+      }));
+  }, [edges, displayNodes, nodes]);
+  
+  const handleNodeSelectById = (nodeId: string) => {
+    const node = displayNodes.find(n => n.id === nodeId);
+    if (node) {
+      setSelectedNode(node);
+    }
+  };
+
+  const handleSearchResults = (results: { node: D3Node; score: number }[]) => {
+    setSearchResults(results.map(r => r.node));
+  };
+  
+  const handleSearchNodeSelect = (node: D3Node) => {
+    setSelectedNode(node);
+  };
+
+  const handleNodeRightClick = (event: MouseEvent, node: D3Node) => {
+    event.preventDefault();
+    setContextMenu({ show: true, node, position: { x: event.clientX, y: event.clientY } });
+  };
+  
+  const handleNodeDragEnd = (node: D3Node) => {
+    // API call to update node position can be added here
+  };
+  
+  const handleToggleCollapse = (nodeId: string) => {
+    const newCollapsed = new Set(collapsedNodes);
+    if (newCollapsed.has(nodeId)) {
+      newCollapsed.delete(nodeId);
+    } else {
+      newCollapsed.add(nodeId);
+    }
+    setCollapsedNodes(newCollapsed);
+  };
+  
+  const handleContextMenuAction = (action: string, nodeId: string) => {
+    console.log(`Action: ${action} on node ${nodeId}`);
+    setContextMenu({ ...contextMenu, show: false });
+  };
+
+  const isEmpty = nodes.length === 0;
+
   return (
-    <div className="h-full w-full bg-gray-50 flex overflow-hidden">
-      {/* 左侧工具栏 */}
-      <div className="w-64 bg-white border-r border-gray-200 flex flex-col">
-        {/* 搜索框 */}
-        <div className="p-4 border-b border-gray-200">
-          <GraphSearch
-            nodes={displayNodes}
-            edges={displayEdges}
-            onNodeSelect={handleSearchNodeSelect}
-            onSearchResults={handleSearchResults}
-          />
-        </div>
-        
-        {/* 功能按钮 */}
-        <div className="p-4 space-y-3">
-          <button
-            onClick={() => setShowUserReview(!showUserReview)}
-            className={`w-full flex items-center gap-3 px-3 py-2 text-sm rounded-lg border transition-colors ${
-              showUserReview
-                ? 'bg-blue-50 text-blue-600 border-blue-200'
-                : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
-            }`}
-          >
-            <BarChart3 className="w-4 h-4" />
-            <span>复盘视图</span>
-            <ChevronRight className={`w-4 h-4 ml-auto transition-transform ${showUserReview ? 'rotate-90' : ''}`} />
-          </button>
-          
-          <button
-            onClick={() => setHeatmapConfig(prev => ({ ...prev, enabled: !prev.enabled }))}
-            className={`w-full flex items-center gap-3 px-3 py-2 text-sm rounded-lg border transition-colors ${
-              heatmapConfig.enabled
-                ? 'bg-red-50 text-red-600 border-red-200'
-                : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
-            }`}
-          >
-            <Target className="w-4 h-4" />
-            <span>热力图</span>
-            <Settings className="w-4 h-4 ml-auto" />
-          </button>
-        </div>
-        
-        {/* 搜索结果统计 */}
-        {searchResults.length > 0 && (
-          <div className="px-4 py-2 border-t border-gray-200">
-            <div className="text-sm text-gray-600">
-              找到 {searchResults.length} 个结果
-            </div>
+    <div className="h-full w-full flex overflow-hidden" style={{ background: '#0E1117' }}>
+      <Sidebar isCollapsed={isSidebarCollapsed} setIsCollapsed={setIsSidebarCollapsed}>
+        <div className="p-4 flex flex-col h-full" style={{ background: 'rgba(14, 17, 23, 0.95)' }}>
+          <div className="flex items-center justify-between pb-4">
+            <h1 className="text-xl font-semibold" style={{ 
+              color: '#E0E0E0',
+              fontFamily: 'Inter, Noto Sans, sans-serif',
+              letterSpacing: '0.4px'
+            }}>
+              GraphChat
+            </h1>
+            <Button 
+              variant="ghost" 
+              size="icon" 
+              onClick={() => setIsSidebarCollapsed(true)}
+              className="hover:bg-white/5"
+            >
+              <ChevronLeft className="w-5 h-5" style={{ color: 'rgba(224, 224, 224, 0.6)' }} />
+            </Button>
           </div>
-        )}
-      </div>
-      
-      {/* 主内容区域 */}
-      <div className="flex-1 flex flex-col">
-        {/* 主画布区域 */}
-        <div className="flex-1 relative overflow-hidden min-h-0">
+          <div className="py-4" style={{ borderTop: '1px solid rgba(255, 255, 255, 0.1)', borderBottom: '1px solid rgba(255, 255, 255, 0.1)' }}>
+            <GraphSearch
+              onNodeSelect={handleNodeSelectById}
+              onSearchResults={handleSearchResults}
+            />
+          </div>
+          <nav className="space-y-1 pt-4">
+            <Button
+              variant={isHeatmapVisible ? 'secondary' : 'ghost'}
+              className="w-full justify-start text-base hover:bg-white/5"
+              onClick={toggleHeatmap}
+              style={{ 
+                color: isHeatmapVisible ? '#3DDC97' : 'rgba(224, 224, 224, 0.8)',
+                background: isHeatmapVisible ? 'rgba(61, 220, 151, 0.15)' : 'transparent'
+              }}
+            >
+              <Flame className="w-4 h-4 mr-3" />
+              热力模式
+            </Button>
+            <Button
+              variant={isReplayMode ? 'secondary' : 'ghost'}
+              className="w-full justify-start text-base hover:bg-white/5"
+              onClick={isReplayMode ? exitReplayMode : enterReplayMode}
+              style={{ 
+                color: isReplayMode ? '#4B9EFF' : 'rgba(224, 224, 224, 0.8)',
+                background: isReplayMode ? 'rgba(75, 158, 255, 0.15)' : 'transparent'
+              }}
+            >
+              <BarChart3 className="w-4 h-4 mr-3" />
+              复盘模式
+            </Button>
+          </nav>
+          <div className="flex-1 min-h-0 pt-4 mt-4" style={{ borderTop: '1px solid rgba(255, 255, 255, 0.1)' }}>
+            <ScrollArea className="h-full">
+              {selectedNode ? (
+                <div className="p-4">
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="text-lg font-semibold" style={{ color: '#E0E0E0' }}>节点详情</h3>
+                    <button 
+                      onClick={() => setSelectedNode(null)} 
+                      className="hover:bg-white/5 p-1 rounded transition-colors"
+                      style={{ color: 'rgba(224, 224, 224, 0.6)' }}
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+                  
+                  <div className="space-y-4 text-sm">
+                    {/* 摘要区 */}
+                    {selectedNode.summary && (
+                      <div className="p-3 rounded-lg" style={{ 
+                        background: 'rgba(61, 220, 151, 0.1)',
+                        border: '1px solid rgba(61, 220, 151, 0.2)'
+                      }}>
+                        <Label style={{ color: 'rgba(61, 220, 151, 0.8)', fontSize: '11px' }}>摘要</Label>
+                        <p className="mt-1 font-medium" style={{ color: '#E0E0E0' }}>
+                          {selectedNode.summary}
+                        </p>
+                      </div>
+                    )}
+                    
+                    {/* 内容区 */}
+                    <div>
+                      <Label style={{ color: 'rgba(224, 224, 224, 0.6)', fontSize: '11px' }}>详细内容</Label>
+                      <p className="mt-2 leading-relaxed" style={{ 
+                        color: 'rgba(224, 224, 224, 0.9)', 
+                        wordBreak: 'break-word',
+                        whiteSpace: 'pre-wrap'
+                      }}>
+                        {selectedNode.content}
+                      </p>
+                    </div>
+                    
+                    {/* AI原文区（方案B的关键：溯源） */}
+                    {selectedNode.metadata?.ai_source_text && (
+                      <div className="mt-4">
+                        <details className="group">
+                          <summary className="cursor-pointer p-2 rounded-lg hover:bg-white/5 transition-colors" style={{
+                            color: 'rgba(75, 158, 255, 0.8)',
+                            border: '1px solid rgba(75, 158, 255, 0.2)'
+                          }}>
+                            <span className="text-xs font-medium">💬 查看AI完整回复</span>
+                          </summary>
+                          <div className="mt-2 p-3 rounded-lg" style={{
+                            background: 'rgba(75, 158, 255, 0.05)',
+                            border: '1px solid rgba(75, 158, 255, 0.1)',
+                            maxHeight: '300px',
+                            overflowY: 'auto'
+                          }}>
+                            <p className="text-xs leading-relaxed" style={{ 
+                              color: 'rgba(224, 224, 224, 0.7)',
+                              whiteSpace: 'pre-wrap'
+                            }}>
+                              {selectedNode.metadata.ai_source_text}
+                            </p>
+                          </div>
+                        </details>
+                      </div>
+                    )}
+                    
+                    {/* 元信息 */}
+                    <div className="pt-3 mt-3" style={{ borderTop: '1px solid rgba(255, 255, 255, 0.1)' }}>
+                      <Label style={{ color: 'rgba(224, 224, 224, 0.5)', fontSize: '11px' }}>节点类型</Label>
+                      <p className="capitalize mt-1" style={{ color: 'rgba(224, 224, 224, 0.7)', fontSize: '12px' }}>
+                        {selectedNode.type.replace(/_/g, ' ')}
+                      </p>
+                      
+                      {selectedNode.metadata?.auto_generated && (
+                        <p className="mt-2 text-xs" style={{ color: 'rgba(255, 209, 102, 0.7)' }}>
+                          🤖 AI自动生成
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 h-full flex items-center justify-center">
+                  <div className="text-center text-sm" style={{ color: 'rgba(224, 224, 224, 0.4)' }}>
+                    <p>点击节点查看详情</p>
+                  </div>
+                </div>
+              )}
+            </ScrollArea>
+          </div>
+        </div>
+      </Sidebar>
+
+      <main className="flex-1 flex flex-col overflow-hidden" style={{ background: '#0E1117' }}>
+        <div className="flex-1 relative" ref={graphContainerRef}>
           {isEmpty ? (
-            /* 空状态提示 */
-            <div className="h-full flex items-center justify-center">
-              <div className="text-center max-w-md px-6">
-                <div className="mb-6">
-                  <svg className="mx-auto h-24 w-24 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <div className="absolute inset-0 flex flex-col items-center justify-center">
+              <div className="text-center">
+                <div className="inline-flex items-center justify-center w-20 h-20 mb-6 rounded-full" style={{
+                  background: 'rgba(61, 220, 151, 0.1)',
+                  border: '2px solid rgba(61, 220, 151, 0.3)'
+                }}>
+                  <svg className="w-10 h-10" fill="none" stroke="#3DDC97" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
                   </svg>
                 </div>
-                <h3 className="text-xl font-semibold text-gray-900 mb-2">
-                  开始你的思维图谱之旅
-                </h3>
-                <p className="text-gray-600 mb-6">
-                  在下方输入框发送你的第一条消息，AI将帮助你构建知识图谱
+                <p className="text-xl font-medium mb-2" style={{ color: '#E0E0E0', letterSpacing: '0.4px' }}>
+                  思维图谱为空
                 </p>
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-sm text-left">
-                  <p className="font-medium text-blue-900 mb-2">💡 使用提示：</p>
-                  <ul className="space-y-1 text-blue-800">
-                    <li>• 发送消息与AI对话，自动生成节点</li>
-                    <li>• 使用左侧搜索快速定位节点</li>
-                    <li>• 右键点击节点查看更多操作</li>
-                    <li>• 打开热力图查看注意力分布</li>
-                    <li>• 使用复盘视图分析交互模式</li>
-                  </ul>
-                </div>
+                <p className="text-sm" style={{ color: 'rgba(224, 224, 224, 0.5)' }}>
+                  发送消息开始构建你的知识网络
+                </p>
               </div>
             </div>
           ) : (
             <>
               <GraphVisualization
                 nodes={displayNodes}
-                links={displayEdges}
-                onNodeClick={handleNodeClick}
+                links={displayLinks}
+                onNodeClick={handleSearchNodeSelect}
+                onNodeRightClick={handleNodeRightClick}
                 onNodeDragEnd={handleNodeDragEnd}
-                onLinkCreate={async (source, target) => {
-                  try {
-                    await createEdge({
-                      from_node_id: source.id,
-                      to_node_id: target.id,
-                      relation_type: '因果',
-                    })
-                    console.log('Successfully created link:', source.id, '->', target.id)
-                  } catch (error) {
-                    console.error('Failed to create link:', error)
-                  }
-                }}
               />
-              
-              {/* 小地图 */}
               <div className="absolute bottom-4 right-4 z-10">
                 <Minimap
                   nodes={displayNodes}
-                  links={displayEdges}
-                  currentTransform={currentTransform}
-                  onTransformChange={setCurrentTransform}
-                  onNodeFocus={(nodeId) => {
-                    const node = displayNodes.find(n => n.id === nodeId)
-                    if (node) handleSearchNodeSelect(node)
-                  }}
+                  width={graphSize.width}
+                  height={graphSize.height}
+                  viewBox={viewBox}
+                  onNodeFocus={handleNodeSelectById}
                 />
-              </div>
-              
-              {/* 统计信息 */}
-              <div className="absolute top-4 left-4 bg-white bg-opacity-90 backdrop-blur-sm rounded-lg shadow-sm px-3 py-2 text-xs text-gray-600 border border-gray-200 z-10">
-                <div className="flex items-center space-x-2">
-                  <Layers className="w-3 h-3" />
-                  <span>节点: {displayNodes.length}</span>
-                  <span>•</span>
-                  <span>边: {displayEdges.length}</span>
-                  {heatmapConfig.enabled && (
-                    <>
-                      <span>•</span>
-                      <Target className="w-3 h-3 text-red-500" />
-                      <span>热力图</span>
-                    </>
-                  )}
-                </div>
               </div>
             </>
           )}
-          
-          {/* 选中节点信息面板 */}
-          {selectedNode && (
-            <div className="absolute top-16 left-4 bg-white rounded-lg shadow-lg p-4 max-w-sm z-20 border border-gray-200">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-semibold text-gray-900">节点信息</h3>
-                <button
-                  onClick={() => setSelectedNode(null)}
-                  className="text-gray-400 hover:text-gray-600 text-xl leading-none"
-                >
-                  ×
-                </button>
-              </div>
-              <div className="space-y-2 text-sm">
-                <div>
-                  <span className="text-gray-600">类型:</span>
-                  <span className="ml-2 text-gray-900">
-                    {selectedNode.type === 'user_message' ? '用户消息' :
-                     selectedNode.type === 'ai_response' ? 'AI回复' :
-                     selectedNode.type === 'condensed_message' ? '浓缩消息' :
-                     selectedNode.type === 'reference_message' ? '引用消息' :
-                     selectedNode.type === 'topic_node' ? '主题节点' :
-                     selectedNode.type === 'summary_node' ? '总结节点' : '未知'}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-gray-600">内容:</span>
-                  <div className="mt-1">
-                    <MarkdownRenderer
-                      content={selectedNode.content}
-                      className="text-gray-900"
-                      maxLines={expandedContent.has(selectedNode.id) ? undefined : (selectedNode.content.length > 200 ? 6 : 4)}
-                    />
-                    {selectedNode.content.length > 200 && (
-                      <button
-                        onClick={() => {
-                          const newExpanded = new Set(expandedContent)
-                          if (newExpanded.has(selectedNode.id)) {
-                            newExpanded.delete(selectedNode.id)
-                          } else {
-                            newExpanded.add(selectedNode.id)
-                          }
-                          setExpandedContent(newExpanded)
-                        }}
-                        className="mt-2 text-sm text-blue-600 hover:text-blue-800 underline"
-                      >
-                        {expandedContent.has(selectedNode.id) ? '收起内容' : '展开内容'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-                {heatmapConfig.enabled && selectedNode.attention_weight !== undefined && (
-                  <div>
-                    <span className="text-gray-600">注意力权重:</span>
-                    <span className="ml-2 text-red-600 font-medium">
-                      {selectedNode.attention_weight.toFixed(2)}
-                    </span>
-                  </div>
-                )}
-              </div>
-              
-              <div className="mt-4 flex gap-2">
-                <button
-                  onClick={() => handleToggleCollapse(selectedNode.id)}
-                  className="flex-1 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100 rounded flex items-center justify-center"
-                >
-                  {collapsedNodes.has(selectedNode.id) ? '展开' : '折叠'}
-                </button>
-                <button
-                  onClick={(e) => handleNodeRightClick(e as any, selectedNode)}
-                  className="px-3 py-2 text-sm text-gray-700 hover:bg-gray-100 rounded border border-gray-200"
-                >
-                  更多
-                </button>
-              </div>
-            </div>
-          )}
-          
-          {/* 右键菜单 */}
-          {contextMenu.show && contextMenu.node && (
-            <ContextMenu
-              show={contextMenu.show}
-              x={contextMenu.x}
-              y={contextMenu.y}
-              nodeId={contextMenu.node.id}
-              nodeContent={contextMenu.node.content}
-              nodeType={contextMenu.node.type}
-              attentionWeight={contextMenu.node.attention_weight}
-              onClose={() => setContextMenu({ ...contextMenu, show: false })}
-              onAction={handleContextMenuAction}
-            />
-          )}
-        </div>
-        
-        {/* 复盘视图面板 */}
-        {showUserReview && (
-          <div className="h-96 border-t border-gray-200 bg-white">
-            <div className="flex items-center justify-between p-4 border-b border-gray-200">
-              <h3 className="text-lg font-semibold text-gray-900">用户复盘视图</h3>
-              <button
-                onClick={() => setShowUserReview(false)}
-                className="text-gray-400 hover:text-gray-600"
-              >
-                <ChevronLeft className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="h-full">
-              <UserReview />
-            </div>
-          </div>
+
+          <TimelineSlider />
+
+        {contextMenu.show && contextMenu.node && (
+          <ContextMenu
+            show={true}
+            x={contextMenu.position.x}
+            y={contextMenu.position.y}
+            nodeId={contextMenu.node.id}
+            nodeContent={contextMenu.node.content}
+            nodeType={contextMenu.node.type}
+            attentionWeight={contextMenu.node.attention_weight}
+            onAction={handleContextMenuAction}
+            onClose={() => setContextMenu({ ...contextMenu, show: false })}
+          />
         )}
-        
-        {/* 底部消息输入框 */}
-        <div className="flex-shrink-0">
+        </div>
+        <div className="flex-shrink-0 px-6 py-4" style={{ 
+          background: 'rgba(14, 17, 23, 0.95)',
+          borderTop: '1px solid rgba(255, 255, 255, 0.1)'
+        }}>
           <MessageInput
             onSend={handleSendMessage}
             loading={!isConnected}
-            placeholder={isConnected ? "输入消息与AI对话..." : "连接中..."}
+            placeholder={isConnected ? "在此继续思考..." : "连接中..."}
           />
         </div>
-      </div>
+      </main>
 
-      <div className="absolute top-4 right-4 flex flex-col gap-2 items-end">
-        <GraphSearch
-          onNodeSelect={handleNodeSelectById}
-          onSearchResults={handleSearchResults}
-        />
-        <div className="flex items-center space-x-2 bg-white p-2 rounded-lg shadow-md">
-          <Switch id="heatmap-mode" checked={isHeatmapVisible} onCheckedChange={toggleHeatmap} />
-          <Label htmlFor="heatmap-mode">Heatmap</Label>
-        </div>
-        <Button onClick={isReplayMode ? exitReplayMode : enterReplayMode}>
-          {isReplayMode ? 'Exit Replay' : 'Replay'}
-        </Button>
-        <HeatmapLegend />
-      </div>
-      
-      <TimelineSlider />
-
-      <div className="absolute bottom-4 left-4 flex gap-4">
-        <MessageInput
-          onSend={handleSendMessage}
-          loading={!isConnected}
-          placeholder={isConnected ? "输入消息与AI对话..." : "连接中..."}
-        />
-      </div>
-
-      {/* 清除确认对话框 */}
       {showClearConfirm && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl p-6 max-w-md w-full mx-4">
-            <div className="flex items-start space-x-4">
-              <div className="flex-shrink-0">
-                <div className="w-12 h-12 rounded-full bg-red-100 flex items-center justify-center">
-                  <Trash2 className="text-red-600" size={24} />
-                </div>
-              </div>
-              <div className="flex-1">
-                <h3 className="text-lg font-semibold text-gray-900 mb-2">
-                  确认清除图谱？
-                </h3>
-                <p className="text-sm text-gray-600 mb-4">
-                  此操作将永久删除您的所有图谱数据，包括：
-                </p>
-                <ul className="text-sm text-gray-600 space-y-1 mb-6">
-                  <li>• 所有节点（{nodes.length} 个）</li>
-                  <li>• 所有连线（{edges.length} 个）</li>
-                  <li>• 所有注意力轨迹记录</li>
-                </ul>
-                <p className="text-sm font-medium text-red-600">
-                  ⚠️ 此操作无法撤销！
-                </p>
-              </div>
-            </div>
-            <div className="flex justify-end space-x-3 mt-6">
-              <button
-                onClick={() => setShowClearConfirm(false)}
-                className="px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 rounded-lg border border-gray-300"
-              >
-                取消
-              </button>
-              <button
-                onClick={handleClearGraph}
-                className="px-4 py-2 text-sm text-white bg-red-600 hover:bg-red-700 rounded-lg"
-              >
-                确认清除
-              </button>
-            </div>
-          </div>
+        <div className="absolute inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+           <div className="bg-white rounded-lg shadow-xl p-6 max-w-md w-full mx-4">
+             <h2 className="text-xl font-bold text-gray-900">Clear Graph</h2>
+             <p className="mt-2 text-gray-600">Are you sure you want to delete all nodes and edges? This action cannot be undone.</p>
+             <div className="mt-6 flex justify-end space-x-3">
+               <Button variant="outline" onClick={() => setShowClearConfirm(false)}>Cancel</Button>
+               <Button variant="destructive" onClick={() => { /* Implement clear logic */ setShowClearConfirm(false); }}>Clear Graph</Button>
+             </div>
+           </div>
         </div>
       )}
     </div>
-  )
-}
+  );
+};

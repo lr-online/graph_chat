@@ -89,9 +89,18 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       console.error('WebSocket error:', error)
     }
 
-    ws.onclose = () => {
-      console.log('WebSocket disconnected')
+    ws.onclose = (event) => {
+      console.log('WebSocket disconnected', event.code, event.reason)
       wsRef.current = null
+
+      // 1008 = 鉴权失败，跳转登录页
+      if (event.code === 1008) {
+        console.log('WebSocket认证失败，跳转登录页')
+        toast.error('登录已过期，请重新登录')
+        localStorage.removeItem('graphchat-auth-storage')
+        window.location.href = '/login'
+        return
+      }
 
       // 自动重连
       if (reconnectAttempts.current < maxReconnectAttempts) {
@@ -104,6 +113,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
         }, delay)
       } else {
         console.log('Max reconnect attempts reached')
+        toast.error('WebSocket连接失败，请刷新页面')
       }
     }
   }

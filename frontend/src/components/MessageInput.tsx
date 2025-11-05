@@ -1,60 +1,75 @@
 import { useState } from 'react'
-import { Send } from 'lucide-react'
+import { Send, CornerDownLeft } from 'lucide-react'
+import { Textarea } from '@/components/ui/textarea'
+import { Button } from '@/components/ui/button'
 
 interface MessageInputProps {
   onSend: (message: string) => void
-  loading?: boolean
-  placeholder?: string
+  loading: boolean
+  placeholder: string
 }
 
-export default function MessageInput({ onSend, loading = false, placeholder = '输入消息...' }: MessageInputProps) {
+export default function MessageInput({
+  onSend,
+  loading,
+  placeholder,
+}: MessageInputProps) {
   const [message, setMessage] = useState('')
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
+  const handleSend = () => {
     if (message.trim() && !loading) {
-      onSend(message.trim())
+      onSend(message)
       setMessage('')
     }
   }
 
+  const handleKeyPress = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      handleSend()
+    }
+  }
+
   return (
-    <div className="bg-white border-t border-gray-200 px-6 py-3">
-      <form onSubmit={handleSubmit}>
-        <div className="flex items-center space-x-3 max-w-6xl mx-auto">
-          <input
-            type="text"
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault()
-                handleSubmit(e)
-              }
-            }}
-            placeholder={placeholder}
-            disabled={loading}
-            className="flex-1 rounded-lg border border-gray-300 px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
-          />
-          <button
-            type="submit"
-            disabled={!message.trim() || loading}
-            className="flex-shrink-0 btn-primary disabled:opacity-50 disabled:cursor-not-allowed flex items-center space-x-2 px-5 py-2.5"
-          >
-            {loading ? (
-              <>
-                <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
-                <span>发送中</span>
-              </>
-            ) : (
-              <>
-                <Send size={16} />
-                <span>发送</span>
-              </>
-            )}
-          </button>
-        </div>
-      </form>
+    <div className="relative">
+      <textarea
+        value={message}
+        onChange={(e) => setMessage(e.target.value)}
+        onKeyDown={handleKeyPress}
+        placeholder={placeholder}
+        disabled={loading}
+        rows={1}
+        className="w-full pr-28 py-3 pl-4 resize-none outline-none transition-all duration-200"
+        style={{
+          background: 'rgba(255, 255, 255, 0.05)',
+          border: '1px solid rgba(255, 255, 255, 0.15)',
+          color: '#E0E0E0',
+          fontFamily: 'Inter, Noto Sans, sans-serif',
+          fontSize: '14px',
+          borderRadius: '8px',
+          lineHeight: '1.5'
+        }}
+        onFocus={(e) => e.target.style.borderColor = 'rgba(61, 220, 151, 0.5)'}
+        onBlur={(e) => e.target.style.borderColor = 'rgba(255, 255, 255, 0.15)'}
+      />
+      <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2">
+        <p className="text-xs flex items-center" style={{ color: 'rgba(224, 224, 224, 0.4)' }}>
+          <CornerDownLeft className="w-3 h-3 mr-1" /> 发送
+        </p>
+        <button 
+          onClick={handleSend} 
+          disabled={loading || !message.trim()}
+          className="p-2 rounded-lg transition-all duration-200 disabled:opacity-30"
+          style={{
+            background: (loading || !message.trim()) ? 'rgba(192, 196, 204, 0.2)' : 'linear-gradient(135deg, #3DDC97 0%, #4B9EFF 100%)',
+            border: 'none'
+          }}
+          onMouseEnter={(e) => !loading && message.trim() && (e.currentTarget.style.transform = 'scale(1.05)')}
+          onMouseLeave={(e) => !loading && (e.currentTarget.style.transform = 'scale(1)')}
+        >
+          <Send className="w-5 h-5 text-white" />
+        </button>
+      </div>
     </div>
   )
 }

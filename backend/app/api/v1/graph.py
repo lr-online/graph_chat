@@ -15,9 +15,15 @@ from app.models.edge import Edge
 from app.models.attention_log import AttentionLog
 from app.models.attention_weight import AttentionWeight
 from app.api.v1.auth import get_current_user
-from app.schemas.node import NodeCreate, NodeUpdate, NodeResponse, NodeList
-from app.schemas.edge import EdgeCreate, EdgeResponse, GraphData
-from app.core.websocket import manager
+from app.schemas.graph import (
+    GraphData,
+    NodeCreate, NodeUpdate, NodeResponse, NodeList,
+    EdgeCreate, EdgeUpdate, EdgeResponse,
+    GraphTimeRangeResponse, GraphReplayResponse
+)
+from app.models.user import User
+from app.api.v1.auth import get_current_user
+from datetime import datetime
 
 router = APIRouter()
 
@@ -43,6 +49,10 @@ async def create_node(
         user_id=current_user.id,
         type=node.type,
         content=node.content,
+        summary=node.summary,
+        concepts=node.concepts,
+        reasoning_sources=node.reasoning_sources,
+        attention_weight=node.attention_weight or 0.0,
         node_metadata=node.metadata or {}
     )
     db.add(db_node)
@@ -237,7 +247,7 @@ async def create_edge(
         from_node_id=edge.from_node_id,
         to_node_id=edge.to_node_id,
         relation_type=edge.relation_type,
-        metadata=edge.metadata
+        edge_metadata=edge.metadata
     )
     db.add(db_edge)
     db.commit()
@@ -361,11 +371,11 @@ async def clear_graph(
     db.commit()
     
     # 通过WebSocket通知客户端清除图谱
-    await manager.broadcast_graph_update(
-        user_id=current_user.id,
-        update_type="graph_cleared",
-        data={}
-    )
+    # await manager.broadcast_graph_update(
+    #     user_id=current_user.id,
+    #     update_type="graph_cleared",
+    #     data={}
+    # )
     
     return {
         "message": "Graph cleared successfully",
@@ -376,6 +386,52 @@ async def clear_graph(
             "attention_weights": attention_weights_count
         }
     }
+
+
+@router.get("/time_range", response_model=GraphTimeRangeResponse)
+def get_graph_time_range(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    获取图谱的起始和结束时间
+    """
+    first_node = db.query(Node).filter(Node.user_id == current_user.id).order_by(Node.created_at.asc()).first()
+    last_node = db.query(Node).filter(Node.user_id == current_user.id).order_by(Node.created_at.desc()).first()
+
+    if not first_node:
+        return GraphTimeRangeResponse(start_time=None, end_time=None)
+
+    return GraphTimeRangeResponse(
+        start_time=first_node.created_at,
+        end_time=last_node.created_at
+    )
+
+
+@router.get("/replay", response_model=GraphReplayResponse)
+def get_graph_replay(
+    timestamp: datetime,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    获取指定时间戳的图谱快照
+    """
+    nodes = db.query(Node).filter(
+        Node.user_id == current_user.id,
+        Node.created_at <= timestamp
+    ).all()
+    
+    edges = db.query(Edge).filter(
+        Edge.user_id == current_user.id,
+        Edge.created_at <= timestamp
+    ).all()
+
+    return GraphReplayResponse(
+        timestamp=timestamp,
+        nodes=nodes,
+        edges=edges
+    )
 
 
 # ===== v0.3 节点语义化API =====

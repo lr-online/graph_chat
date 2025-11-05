@@ -129,7 +129,7 @@ export class AttentionService {
     return this.logAttention({
       node_id: nodeId,
       action_type: 'click',
-      metadata: additionalData
+      action_metadata: additionalData
     })
   }
 
@@ -140,7 +140,7 @@ export class AttentionService {
     return this.logAttention({
       node_id: nodeId,
       action_type: 'hover',
-      metadata: { duration_ms: durationMs }
+      action_metadata: { duration_ms: durationMs }
     })
   }
 
@@ -151,7 +151,7 @@ export class AttentionService {
     return this.logAttention({
       node_id: nodeId,
       action_type: 'drag',
-      metadata: position
+      action_metadata: position
     })
   }
 
@@ -162,7 +162,7 @@ export class AttentionService {
     return this.logAttention({
       node_id: nodeId,
       action_type: 'edit',
-      metadata: { edit_type: editType }
+      action_metadata: { edit_type: editType }
     })
   }
 }

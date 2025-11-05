@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     LLM_MODEL: str = Field(default="gpt-3.5-turbo", env="LLM_MODEL")
     LLM_MAX_TOKENS: int = Field(default=4000, env="LLM_MAX_TOKENS")
 
+    # Jina AI Embedding API (必须通过环境变量配置)
+    JINA_API_KEY: Optional[str] = Field(default=None, env="JINA_API_KEY")
+
     # Redis配置（可选，用于缓存）
     REDIS_HOST: str = Field(default="localhost", env="REDIS_HOST")
     REDIS_PORT: int = Field(default=6379, env="REDIS_PORT")

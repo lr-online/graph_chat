@@ -145,18 +145,16 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
   toggleHeatmap: async () => {
     const isVisible = !get().isHeatmapVisible;
-    if (isVisible && Object.keys(get().attentionWeights).length === 0) {
-      // 仅在首次打开时获取数据
+    if (isVisible) {
       try {
         const heatmapData = await attentionAPI.getAttentionHeatmap();
         set({ attentionWeights: heatmapData.weights, isHeatmapVisible: true });
       } catch (error) {
         console.error('Failed to load attention heatmap:', error);
-        // 获取失败，保持关闭状态
-        set({ isHeatmapVisible: false });
+        set({ isHeatmapVisible: false }); // Ensure state is correct on error
       }
     } else {
-      set({ isHeatmapVisible: isVisible });
+      set({ isHeatmapVisible: false });
     }
   },
 
@@ -206,11 +204,12 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     
     switch (message.type) {
       case 'nodes_added': {
+        // 后端发送的格式是 { nodes: [], edges: [] }
         const { nodes: newNodes, edges: newEdges } = message.data;
-        if (newNodes || newEdges) {
+        if (newNodes && Array.isArray(newNodes)) {
           set(state => ({
-            nodes: newNodes ? [...state.nodes, ...newNodes] : state.nodes,
-            edges: newEdges ? [...state.edges, ...newEdges] : state.edges,
+            nodes: [...state.nodes, ...newNodes],
+            edges: newEdges && Array.isArray(newEdges) ? [...state.edges, ...newEdges] : state.edges,
           }));
         }
         break;

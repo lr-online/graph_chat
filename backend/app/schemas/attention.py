@@ -88,3 +88,8 @@ class AttentionHeatmapData(BaseModel):
     edges: list  # 边列表
     attention_weights: Dict[uuid.UUID, float]  # 节点ID -> 注意力权重
     time_range: str  # 时间范围描述
+
+
+class AttentionHeatmapResponse(BaseModel):
+    """注意力热力图响应模型"""
+    weights: Dict[uuid.UUID, float]
