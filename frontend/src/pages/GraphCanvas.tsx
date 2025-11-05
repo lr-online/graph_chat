@@ -557,7 +557,10 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
       </div>
 
       <div className="absolute top-4 right-4 flex flex-col gap-2 items-end">
-        <GraphSearch onNodeSelect={handleNodeSelectById} />
+        <GraphSearch
+          onNodeSelect={handleNodeSelectById}
+          onSearchResults={handleSearchResults}
+        />
         <div className="flex items-center space-x-2 bg-white p-2 rounded-lg shadow-md">
           <Switch id="heatmap-mode" checked={isHeatmapVisible} onCheckedChange={toggleHeatmap} />
           <Label htmlFor="heatmap-mode">Heatmap</Label>
