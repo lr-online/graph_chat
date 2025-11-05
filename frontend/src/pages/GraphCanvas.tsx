@@ -21,6 +21,19 @@ import {
   ChevronRight,
   ChevronLeft
 } from 'lucide-react'
+import {
+  Drawer,
+  DrawerContent,
+  DrawerHeader,
+  DrawerTitle,
+  DrawerDescription,
+} from '@/components/ui/drawer';
+import { Switch } from '@/components/ui/switch';
+import { Label } from '@/components/ui/label';
+import { HeatmapLegend } from '@/components/HeatmapLegend';
+import { Button } from '@/components/ui/button';
+import { TimelineSlider } from '@/components/TimelineSlider';
+import { D3Graph } from '../types';
 
 interface GraphCanvasProps {
   showClearConfirm: boolean
@@ -37,8 +50,14 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
     createEdge,
     clearGraph,
     collapsedNodes,
-    toggleNodeCollapse
-  } = useGraphStore()
+    toggleNodeCollapse,
+    isHeatmapVisible,
+    toggleHeatmap,
+    isReplayMode,
+    enterReplayMode,
+    exitReplayMode,
+  } = useGraphStore();
+  const [d3Graph, setD3Graph] = useState<D3Graph>({ nodes: [], links: [] });
   
   const { send: sendWS, isConnected } = useWS()
   
@@ -528,6 +547,28 @@ export default function GraphCanvas({ showClearConfirm, setShowClearConfirm }: G
             placeholder={isConnected ? "输入消息与AI对话..." : "连接中..."}
           />
         </div>
+      </div>
+
+      <div className="absolute top-4 right-4 flex flex-col gap-2 items-end">
+        <GraphSearch onNodeSelect={handleNodeSelectById} />
+        <div className="flex items-center space-x-2 bg-white p-2 rounded-lg shadow-md">
+          <Switch id="heatmap-mode" checked={isHeatmapVisible} onCheckedChange={toggleHeatmap} />
+          <Label htmlFor="heatmap-mode">Heatmap</Label>
+        </div>
+        <Button onClick={isReplayMode ? exitReplayMode : enterReplayMode}>
+          {isReplayMode ? 'Exit Replay' : 'Replay'}
+        </Button>
+        <HeatmapLegend />
+      </div>
+      
+      <TimelineSlider />
+
+      <div className="absolute bottom-4 left-4 flex gap-4">
+        <MessageInput
+          onSend={handleSendMessage}
+          loading={!isConnected}
+          placeholder={isConnected ? "输入消息与AI对话..." : "连接中..."}
+        />
       </div>
 
       {/* 清除确认对话框 */}

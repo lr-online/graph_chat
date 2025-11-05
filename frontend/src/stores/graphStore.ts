@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { Node, Edge, WSMessage } from '../types'
-import { graphAPI } from '../services/api'
+import { graphAPI, attentionAPI } from '../services/api'
 import { D3Graph, ZoomTransform } from '../types'
 
 interface GraphState {
@@ -11,6 +11,11 @@ interface GraphState {
   zoom: ZoomTransform
   isLoading: boolean
   d3Graph: D3Graph
+  isHeatmapVisible: boolean
+  attentionWeights: Record<string, number>
+  isReplayMode: boolean
+  replayTimeRange: { start: string | null; end: string | null }
+  replayTimestamp: string | null
 
   // 节点操作
   createNode: (node: Partial<Node>) => Promise<Node>
@@ -28,6 +33,10 @@ interface GraphState {
   toggleNodeCollapse: (nodeId: string) => void
   setZoom: (zoom: ZoomTransform) => void
   setD3Graph: (graph: D3Graph) => void
+  toggleHeatmap: () => Promise<void>
+  enterReplayMode: () => Promise<void>
+  exitReplayMode: () => void
+  setReplayTimestamp: (timestamp: string) => Promise<void>
   
   // WebSocket更新
   handleWSMessage: (message: WSMessage) => void
@@ -41,6 +50,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   zoom: { x: 0, y: 0, k: 1 },
   isLoading: false,
   d3Graph: { nodes: [], links: [] },
+  isHeatmapVisible: false,
+  attentionWeights: {},
+  isReplayMode: false,
+  replayTimeRange: { start: null, end: null },
+  replayTimestamp: null,
 
   createNode: async (nodeData) => {
     const newNode = await graphAPI.createNode(nodeData)
@@ -129,7 +143,65 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     set({ d3Graph: graph })
   },
 
+  toggleHeatmap: async () => {
+    const isVisible = !get().isHeatmapVisible;
+    if (isVisible && Object.keys(get().attentionWeights).length === 0) {
+      // 仅在首次打开时获取数据
+      try {
+        const heatmapData = await attentionAPI.getAttentionHeatmap();
+        set({ attentionWeights: heatmapData.weights, isHeatmapVisible: true });
+      } catch (error) {
+        console.error('Failed to load attention heatmap:', error);
+        // 获取失败，保持关闭状态
+        set({ isHeatmapVisible: false });
+      }
+    } else {
+      set({ isHeatmapVisible: isVisible });
+    }
+  },
+
+  enterReplayMode: async () => {
+    try {
+      const range = await graphAPI.getGraphTimeRange();
+      if (range.start_time && range.end_time) {
+        set({
+          isReplayMode: true,
+          replayTimeRange: { start: range.start_time, end: range.end_time },
+          replayTimestamp: range.end_time,
+        });
+        // Load the initial state at the end of the timeline
+        await get().setReplayTimestamp(range.end_time);
+      } else {
+        // Handle case with no graph history
+        set({ isReplayMode: true, replayTimeRange: { start: null, end: null }, replayTimestamp: null });
+      }
+    } catch (error) {
+      console.error('Failed to enter replay mode:', error);
+    }
+  },
+
+  exitReplayMode: () => {
+    set({ isReplayMode: false, replayTimestamp: null });
+    get().loadGraph(); // Reload the live graph state
+  },
+
+  setReplayTimestamp: async (timestamp: string) => {
+    set({ replayTimestamp: timestamp, isLoading: true });
+    try {
+      const graphData = await graphAPI.getGraphReplay(timestamp);
+      set({
+        nodes: graphData.nodes || [],
+        edges: graphData.edges || [],
+        isLoading: false,
+      });
+    } catch (error) {
+      console.error('Failed to load graph replay:', error);
+      set({ isLoading: false });
+    }
+  },
+
   handleWSMessage: (message: WSMessage) => {
+    if (get().isReplayMode) return; // Ignore WS messages in replay mode
     console.log('Handling WS message:', message)
     
     switch (message.type) {

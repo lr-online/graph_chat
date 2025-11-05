@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import * as d3 from 'd3'
-import { D3Node, D3Link } from '../types'
+import { useGraphStore } from '@/stores/graphStore';
+import { D3Graph, D3Node, D3Link, NodeType } from '@/types';
 
 interface GraphVisualizationProps {
   nodes: D3Node[]
@@ -10,6 +11,23 @@ interface GraphVisualizationProps {
   onNodeClick?: (node: D3Node) => void
   onNodeDragEnd?: (node: D3Node) => void
   onLinkCreate?: (source: D3Node, target: D3Node) => void
+}
+
+const NODE_RADIUS = 20;
+
+function getNodeColor(nodeType: NodeType | string | undefined): string {
+  switch (nodeType) {
+    case 'user_message':
+      return '#4285F4'; // Google Blue
+    case 'ai_response':
+      return '#34A853'; // Google Green
+    case 'topic_node':
+      return '#fbbc05'; // Google Yellow
+    case 'summary_node':
+      return '#ea4335'; // Google Red
+    default:
+      return '#7f8c8d'; // Asbestos
+  }
 }
 
 export default function GraphVisualization({
@@ -33,6 +51,7 @@ export default function GraphVisualization({
     currentX: 0,
     currentY: 0,
   })
+  const { isHeatmapVisible, attentionWeights } = useGraphStore();
 
   // 检查数据是否真正发生变化
   const dataHash = JSON.stringify({
@@ -178,8 +197,7 @@ export default function GraphVisualization({
         .attr('y', -dims.height / 2)
         .attr('rx', 12)
         .attr('ry', 12)
-        .attr('fill', d.type === 'user_message' ? '#3b82f6' : 
-                     d.type === 'ai_response' ? '#10b981' : '#6b7280')
+        .attr('fill', getNodeColor(d.type))
         .attr('stroke', '#fff')
         .attr('stroke-width', 2)
         .style('cursor', 'pointer')
@@ -337,7 +355,7 @@ export default function GraphVisualization({
       svg.on('mousemove', null)
       svg.on('mouseup', null)
     }
-  }, [shouldUpdateGraph, nodes, links, width, height, linkingState, onNodeClick, onNodeDragEnd, onLinkCreate])
+  }, [shouldUpdateGraph, nodes, links, width, height, linkingState, onNodeClick, onNodeDragEnd, onLinkCreate, isHeatmapVisible, attentionWeights])
 
   return (
     <svg

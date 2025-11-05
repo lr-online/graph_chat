@@ -132,6 +132,18 @@ export const graphAPI = {
     return response.data
   },
 
+  getGraphTimeRange: async (): Promise<{ start_time: string | null; end_time: string | null }> => {
+    const response = await api.get('/graph/time_range');
+    return response.data;
+  },
+
+  getGraphReplay: async (timestamp: string): Promise<GraphData> => {
+    const response = await api.get('/graph/replay', {
+      params: { timestamp },
+    });
+    return response.data;
+  },
+
   // 清除图谱
   clearGraph: async (): Promise<any> => {
     const response = await api.delete('/graph/clear')
@@ -214,6 +226,12 @@ export const attentionAPI = {
     const response = await api.get('/attention/heatmap-data', {
       params: { time_window_hours: timeWindowHours }
     })
+    return response.data
+  },
+
+  // 获取注意力热力图 (v0.3新增)
+  getAttentionHeatmap: async (): Promise<{ weights: Record<string, number> }> => {
+    const response = await api.get('/attention/heatmap')
     return response.data
   },
 
